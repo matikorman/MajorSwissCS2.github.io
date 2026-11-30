@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="brand">Bracket admin <span id="mode" class="badge"></span></div>
     <nav>
-      <a id="view-link" href="index.html" target="_blank" rel="noopener">View bracket ↗</a>
+      <a id="view-link" href="singapore26.html" target="_blank" rel="noopener">View bracket ↗</a>
       <button id="signout" class="ghost" hidden>Sign out</button>
     </nav>
   </header>
@@ -28,10 +28,31 @@
   </section>
 
   <main id="app" hidden>
+    <!-- Level 1: majors -->
+    <nav class="tabs tabs-major" id="major-tabs" aria-label="Majors"></nav>
+
+    <section class="card">
+      <div class="row3 major-row">
+        <label>Major name <input id="major-name" placeholder="PGL Singapore 2026"></label>
+        <label>Public page shows
+          <select id="major-active"></select>
+        </label>
+        <div class="major-count"><span id="major-count"></span><span class="hint">teams in this major</span></div>
+      </div>
+      <p class="hint">The page title is made from these tabs (“PGL Singapore 2026” + Stage 2 → PGL MAJOR 2026 / SINGAPORE / STAGE 2). Type in <em>Page text</em> below to override it for a stage.</p>
+    </section>
+
     <section class="card">
       <div class="card-head">
         <h2>Teams</h2>
-        <p class="hint">Drop logo files here. The team name comes from the file name (<code>Team_Vitality.webp</code> → “Team Vitality”). PNG, WebP, SVG and AVIF all work and are kept at full quality. A number prefix like <code>01 Team_Vitality.webp</code> also sets the seed. Teams are saved for future stages.</p>
+        <p class="hint">All teams and logos are shared by every major. Tick the 32 taking part in this one. Drop logo files to add teams; the name comes from the file name (<code>Team_Vitality.webp</code> → “Team Vitality”).</p>
+      </div>
+      <div class="toolbar">
+        <input id="team-search" type="search" placeholder="Search teams…" aria-label="Search teams">
+        <span class="seg" role="group" aria-label="Show">
+          <button data-show="major" class="on">In this major</button>
+          <button data-show="all">All teams</button>
+        </span>
       </div>
       <label id="drop" class="drop">
         <input id="file-input" type="file" accept="image/png,image/webp,image/jpeg,image/svg+xml,image/avif,.webp,.png,.svg" multiple hidden>
@@ -40,24 +61,27 @@
       <div id="library" class="library"></div>
     </section>
 
+    <!-- Level 2: stages -->
+    <nav class="tabs tabs-stage" id="stage-tabs" aria-label="Stages"></nav>
+
     <section class="card">
       <div class="card-head">
         <h2>Seeding</h2>
-        <p class="hint">Round 1 pairs seeds 1 v 9, 2 v 10 … 8 v 16. Pick a team for each seed, or drag a team from the list above onto a seed.</p>
+        <p class="hint">Round 1 pairs seeds 1 v 9, 2 v 10 … 8 v 16. Click a seed to pick a team (type to search), or drag a team from the list above onto a seed.</p>
       </div>
       <div id="seeds" class="seeds"></div>
     </section>
 
-    <section class="card">
+    <section class="card wide">
       <div class="card-head">
         <h2>Matches</h2>
-        <p class="hint">Enter round scores. Bo1 frames take one map; Bo3 frames take up to three maps and the series score is worked out for you. The next round is drawn automatically once every match in the current round has a winner.</p>
+        <p class="hint">Enter round scores. A map is won once a team reaches 13 rounds; anything lower stays “in progress”. Bo3 frames take up to three maps and the series score is worked out for you. The next round is drawn once every match in the current round has a winner.</p>
       </div>
       <div id="rounds"></div>
     </section>
 
     <section class="card">
-      <div class="card-head"><h2>Page text</h2></div>
+      <div class="card-head"><h2>Page text</h2><p class="hint">Leave blank to use the automatic title shown in grey.</p></div>
       <div class="row3">
         <label>Line 1 <input data-header="line1"></label>
         <label>Line 2 <input data-header="line2"></label>
@@ -68,13 +92,19 @@
     <section class="card">
       <div class="card-head"><h2>Data</h2></div>
       <div class="actions">
-        <button class="ghost" id="export">Export JSON</button>
-        <label class="button ghost">Import JSON <input id="import" type="file" accept="application/json" hidden></label>
+        <button class="ghost" id="export">Export stage JSON</button>
+        <label class="button ghost">Import stage JSON <input id="import" type="file" accept="application/json" hidden></label>
         <button class="ghost danger" id="reset-results">Clear all scores</button>
         <button class="ghost danger" id="reset-demo" hidden>Reset demo data</button>
       </div>
     </section>
   </main>
+
+  <!-- Team picker (shared by every seed) -->
+  <div id="picker" class="picker" hidden>
+    <input id="picker-search" type="search" placeholder="Search…" aria-label="Search teams">
+    <div id="picker-list" class="picker-list"></div>
+  </div>
 
   <div id="savebar" class="savebar" hidden>
     <span id="save-msg">Unsaved changes</span>
@@ -84,7 +114,7 @@
 
   <dialog id="confirm">
     <form method="dialog">
-      <h3>This will change later rounds</h3>
+      <h3 id="confirm-title">This will change later rounds</h3>
       <div id="confirm-body"></div>
       <div class="actions end">
         <button value="cancel" class="ghost">Cancel</button>

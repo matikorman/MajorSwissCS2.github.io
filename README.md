@@ -11,9 +11,11 @@ The PGL Major 2026 Singapore Stage 1 Swiss bracket, built from the Figma file *S
 
 ```bash
 cd swiss-bracket
-python3 -m http.server 8080      # any static server works
+python3 serve.py                 # no-cache server, so you always see the latest files
 # open http://localhost:8080 and http://localhost:8080/admin.html
 ```
+
+Use `serve.py` rather than `python3 -m http.server`, which lets the browser keep old copies of the scripts. Opening `index.html` by double-clicking it won't work either: browsers block JavaScript modules on `file://` pages.
 
 With no Supabase keys the site runs in **demo mode**. It loads 16 sample teams with rounds 1–2 already played, and stores everything in your browser's localStorage. Edits you save in the admin page appear immediately in any open bracket tab in the same browser.
 
@@ -24,6 +26,33 @@ With no Supabase keys the site runs in **demo mode**. It loads 16 sample teams w
 3. Go to **Authentication → Users → Add user** and create your admin login (email and password). Then go to **Authentication → Providers → Email** and turn off "Allow new users to sign up", so nobody else can create an account.
 4. Copy the **Project URL** and **anon public key** from **Project Settings → API** into `js/config.js`.
 5. Deploy the folder to any static host (Netlify drop, Vercel, Cloudflare Pages, GitHub Pages).
+
+## Majors and stages
+
+The admin page has two rows of tabs:
+
+- **Majors** (top): *PGL Singapore 2026* first, and **+ New major** for future ones.
+- **Stage 1–3** (below the team list).
+
+Each major has:
+
+- a name, which builds the page title: "PGL Singapore 2026" + Stage 2 → *PGL MAJOR 2026 / SINGAPORE / STAGE 2*. Typing in **Page text** overrides this for a stage.
+- the 32 teams taking part, ticked in the shared team list. **Search** filters the list, and **In this major / All teams** switches between that major's teams and every team in the library.
+- the stage the public page shows (**Public page shows**). Its tab is marked with a dot.
+
+Teams and logos live in one shared library, used by every major. Each stage has its own seeds and scores. The seed picker searches only the current major's teams.
+
+**Public pages:**
+
+- `singapore26.html` shows *PGL Singapore 2026*, named in its `<meta name="major" content="singapore-2026">` tag. It shows whichever stage is selected in the admin, unless the link adds `?stage=2`.
+- For a future major, copy `singapore26.html` (for example to `cologne27.html`) and change that meta tag to the new major's id. The admin's "View bracket" link shows the id in the address bar, in `?major=`.
+
+**Storage:** every document is a row in the `stages` table, so no database changes are needed:
+
+- `majors` holds the list of majors;
+- `<majorId>:stage-<n>` holds one stage.
+
+The first time you open the admin, the old single bracket (`stage-1`) is copied into PGL Singapore 2026, under the stage number its header names ("STAGE 2" → Stage 2). The old row is left in place.
 
 ## How the bracket logic works (`js/swiss.js`)
 
