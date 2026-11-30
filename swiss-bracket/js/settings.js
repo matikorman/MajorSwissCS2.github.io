@@ -1,0 +1,70 @@
+// ─────────────────────────────────────────────────────────────────────────────
+//  Every value you've been tuning, in one place.
+//  Units: dp = one Figma pixel (the page is 1753 dp tall and always fits the viewport height).
+//  Edit, save, reload. Colours for winning/losing scores live in css/bracket.css (:root).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const LAYOUT = {
+  designHeight: 1753,     // Figma frame height; 1 dp = viewport height / this
+  gapMax: 64,             // dp between columns on wide screens
+  gapMin: 32,             // dp between columns before the page starts to scroll sideways
+  gapRate: 1 / 3,         // gaps close at this fraction of the rate the viewport narrows
+  marginMin: 32,          // dp side margin at the narrowest
+  edge: 32,               // dp a scaled frame keeps clear of the viewport edges (edge resistance)
+};
+
+export const MOTION = {
+  scale: 1.5,             // hover / tap scale
+  duration: 500,          // ms, every scale / push / dim animation
+  easeK: 10.5,            // exponential ease-out steepness (10.5 ≈ 96% of the change in the first 150 ms)
+  pushMax: 16,            // dp a neighbour is pushed when it is close
+  pushNear: 200,          // dp: at or below this distance the push is pushMax
+  pushFar: 550,           // dp: at or beyond this distance the push is 0 (linear in between)
+  delayNear: 50,         // ms translation delay for close neighbours
+  delayFar: 100,          // ms translation delay at pushFar
+  dim: 0.15,               // black multiply over everything except the scaled frame (0.2 = 20%)
+};
+
+export const TOOLTIP = {
+  delay: 1500,            // ms of hovering a logo before the tooltip appears
+  fade: 200,               // ms fade in / out
+  blur: 3.5,              // dp backdrop blur (Figma "Sample Tooltip")
+};
+
+export const GLOW = {
+  // Photoshop-style neon on "lit" frames (current round + occupied Advanced/Eliminated).
+  // Every part uses Vivid Light; these effects radiate from the 1px outline both outward and inward.
+  color: [1.0, 1.0, 1.0],     // light colour (white keeps the background's hue: green / yellow / orange)
+  // Vivid Light strength per effect, as Photoshop layer fill (1 = blow out completely, 0.5 = no effect)
+  strokeFill: 0.1,
+  outerFill: 0.6,
+  shadowFill: 0.5,
+  strokeOpacity: 0.5,         // the 1px outline
+  outerSize: 10,              // dp
+  outerSpreadRest: 0.0,       // spread at resting size (0..1)
+  outerSpreadScaled: 0.2,     // spread when scaled up
+  outerOpacity: 2,
+  shadowSize: 200,            // dp (drop shadow, linear falloff)
+  shadowSpreadRest: 0.3,
+  shadowSpreadScaled: 0.36,
+  shadowOpacity: 0.7,
+  strokeBlur: 2,   // dp gaussian blur of the 1px outline (0 = crisp)
+};
+
+export const GLASS = {
+  frost: 16,              // dp blur radius of the frosted glass
+  refraction: 26,         // dp edge bending
+  bevel: 22,              // dp width of the refracting / specular edge
+  milk: 1.03,             // brightness of the frosted body (1 = none)
+  tint: 0.05,             // Figma fill rgba(184,255,197,0.05)
+  liftBlur: 8,            // dp CSS blur a scaled frame applies to the frames it overlaps
+};
+
+export const TITLE = {
+  fill: 0.9,              // title text: white, Vivid Light at this fill (0.9 → yellow over the dark green)
+};
+
+export const LABELS = {
+  dodge: 2.5,             // big "0:0"-style labels: colour-dodge of the glass behind them
+  litBoost: 4,            // extra brightness of that glass inside lit (neon) frames
+};
