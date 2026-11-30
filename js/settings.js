@@ -28,8 +28,8 @@ export const MOTION = {
 export const TOOLTIP = {
   delay: 1200,            // ms of hovering a logo before the tooltip appears
   fade: 200,               // ms fade in / out
-  logoFadeDelay: 30,      // ms before the hovered logo underneath starts fading out (avoids a blurred double)
-  logoFade: 100,           // ms fade-out of that logo
+  logoFadeDelay: 100,      // ms before the hovered logo underneath starts fading out (avoids a blurred double)
+  logoFade: 50,           // ms fade-out of that logo
   highlight: 1.4,        // brightness of every match involving the hovered team (1 = just undimmed)
   blur: 3.5,              // dp backdrop blur (Figma "Sample Tooltip")
 };
@@ -40,14 +40,14 @@ export const GLOW = {
   color: [1.0, 1.0, 1.0],     // light colour (white keeps the background's hue: green / yellow / orange)
   // Vivid Light strength per effect, as Photoshop layer fill (1 = blow out completely, 0.5 = no effect)
   strokeFill: 0.1,
-  outerFill: 0.5,
+  outerFill: 0.3,
   shadowFill: 0.4,
   strokeOpacity: 0.5,         // the 1px outline
   strokeBlur: 2,            // dp gaussian blur of the 1px outline (0 = crisp)
   outerSize: 10,              // dp
   outerSpreadRest: 0.0,       // spread at resting size (0..1)
   outerSpreadScaled: 0.2,     // spread when scaled up
-  outerOpacity: 3,
+  outerOpacity: 4,
   shadowSize: 200,            // dp (drop shadow, linear falloff)
   shadowSpreadRest: 0.3,
   shadowSpreadScaled: 0.36,
