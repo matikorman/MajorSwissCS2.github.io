@@ -101,13 +101,16 @@ img { -webkit-user-drag: none; user-select: none; }
 .stats .score.win { color: var(--win); }
 .stats .score.lose { color: var(--lose); }
 .stats .sep, .map-line .sep { padding: 0 calc(1 * var(--u)); }
-.stats.has-maps { cursor: default; }
-.stats.maps-hidden { opacity: 0; }
+.stats.has-maps { position: relative; align-self: center; height: calc(20 * var(--u)); }
+.stats.has-maps > span { transition: opacity var(--fade, 500ms ease); }
+/* Open: the hover target fills the 64×64dp box between the logos and the series score fades out */
+.stats.maps-open { height: calc(64 * var(--u)); }
+.stats.maps-open > span { opacity: 0; }
 
-/* Map scores revealed from a Bo3 series score (positions animated from JS) */
-.map-layer { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+/* Map scores fly out from the centre of the matchup and stack vertically, centred on it */
+.map-layer { position: absolute; inset: 0; pointer-events: none; }
 .map-line {
-  position: absolute; left: 50%; transform: translate(-50%, -50%); opacity: 0;
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); opacity: 0;
   display: flex; align-items: center; white-space: nowrap;
   font-size: calc(14 * var(--u)); line-height: calc(20 * var(--u)); color: rgba(255,255,255,.6);
 }
