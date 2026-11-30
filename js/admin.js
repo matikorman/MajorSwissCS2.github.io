@@ -326,7 +326,7 @@ function frameCard(f, data, teamById, live) {
   const ov = draft.overrides?.[f.id] || {};
   const body = data.matches.map(m => {
     const A = teamById[m.a], B = teamById[m.b];
-    const res = draft.results[m.key]?.maps || [];
+    const res = draft.results[m.key]?.maps || [], names = draft.results[m.key]?.names || [];
     const cls = side => m.side === null ? '' : (m.side === side ? 'win' : 'lose');
     const maps = [];
     for (let i = 0; i < m.bestOf; i++) {
@@ -335,6 +335,7 @@ function frameCard(f, data, teamById, live) {
       const mc = side => r.side === null ? '' : (r.side === side ? 'win' : 'lose');
       maps.push(`<div class="map">
         <span class="mlabel">${m.bestOf > 1 ? `Map ${i + 1}` : 'Score'}</span>
+        <input class="mname" maxlength="4" value="${esc(names[i] ?? '')}" placeholder="Map" data-fid="${esc(m.key)}#${i}#n" data-kn="${esc(m.key)}" data-map="${i}" aria-label="Map ${i + 1} name (4 letters)" autocapitalize="none" spellcheck="false">
         <input inputmode="numeric" type="number" min="0" max="99" value="${mp[0] ?? ''}" class="${mc(0)}" data-fid="${esc(m.key)}#${i}#0" data-k="${esc(m.key)}" data-map="${i}" data-side="0" aria-label="${esc(A?.name)} map ${i + 1}">
         <span class="sep">:</span>
         <input inputmode="numeric" type="number" min="0" max="99" value="${mp[1] ?? ''}" class="${mc(1)}" data-fid="${esc(m.key)}#${i}#1" data-k="${esc(m.key)}" data-map="${i}" data-side="1" aria-label="${esc(B?.name)} map ${i + 1}">
@@ -361,6 +362,19 @@ function frameCard(f, data, teamById, live) {
   return `<div class="fcard">${head}${body}</div>`;
 }
 
+// Drop trailing maps with neither a score nor a name; drop the result if nothing is left
+function tidyResult(k) {
+  const r = draft.results[k];
+  if (!r) return;
+  r.maps ||= []; r.names ||= [];
+  const empty = i => (!r.maps[i] || r.maps[i].every(x => x === null)) && !r.names[i];
+  let n = Math.max(r.maps.length, r.names.length);
+  while (n > 0 && empty(n - 1)) n--;
+  r.maps = r.maps.slice(0, n).map(m => m || [null, null]);
+  r.names = r.names.slice(0, n).map(x => x || '');
+  if (!r.names.some(Boolean)) delete r.names;
+  if (!n) delete draft.results[k];
+}
 $('#rounds').addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.k) {
@@ -370,8 +384,17 @@ $('#rounds').addEventListener('change', e => {
     const v = el.value === '' ? null : Math.max(0, Math.round(Number(el.value)));
     r.maps[map][side] = Number.isFinite(v) ? v : null;
     // tidy: drop trailing empty maps / empty results
-    while (r.maps.length && r.maps.at(-1).every(x => x === null)) r.maps.pop();
-    if (!r.maps.length) delete draft.results[k];
+    tidyResult(k);
+    return changed();
+  }
+  if (el.dataset.kn) {
+    const k = el.dataset.kn, i = +el.dataset.map;
+    const r = draft.results[k] ||= { maps: [] };
+    r.names ||= [];
+    while (r.names.length <= i) r.names.push('');
+    r.names[i] = el.value.trim().slice(0, 4).toLowerCase();
+    el.value = r.names[i];
+    tidyResult(k);
     return changed();
   }
   if (el.dataset.date) { draft.frames[el.dataset.date].date = el.value; return changed({ matches: false }); }
@@ -388,6 +411,9 @@ $('#rounds').addEventListener('change', e => {
     draft.overrides[fid] = Object.fromEntries(pairs.map((p, j) => [j, p]));
     return changed();
   }
+});
+$('#rounds').addEventListener('input', e => {
+  if (e.target.dataset.kn) e.target.value = e.target.value.replace(/[^a-z0-9]/gi, '').slice(0, 4).toLowerCase();
 });
 $('#rounds').addEventListener('click', e => {
   const el = e.target;
