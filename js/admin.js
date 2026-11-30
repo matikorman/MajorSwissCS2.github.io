@@ -1,21 +1,22 @@
-// Admin portal: teams library, seeding, scores, frame settings. Writes go to the same store the bracket reads.
-import { createStore } from './store.js';
-import { compute, diffForSave, pruneOrphans, MATCH_FRAMES, FRAME_BY_ID, nameFromFile, seedFromFile, defaultState, readResult } from './swiss.js';
-import { STAGE_ID } from './config.js';
+// Admin portal: majors → stages. Teams library (shared), each major's 32 teams, seeding, scores, frame settings.
+import { createStore, normalizeStage } from './store.js';
+import { compute, diffForSave, pruneOrphans, MATCH_FRAMES, nameFromFile, seedFromFile, readResult } from './swiss.js';
+import { STAGES, TEAMS_PER_MAJOR, DEFAULT_MAJOR, stageDocId, autoHeader, loadIndex, newMajorId } from './majors.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clone = o => JSON.parse(JSON.stringify(o));
 const label = id => id.replace('-', ':');
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
 
-let store, saved, draft, library = [];
+let store, index, majorId, stageN, saved, draft, library = [], unsubscribe = null;
+let showFilter = 'major', search = '';
 
 /* ------------------------------------------------------------------ boot */
 store = await createStore();
 const modeEl = $('#mode');
-modeEl.textContent = store.mode === 'demo' ? 'Demo mode — saved in this browser' : `Live · ${STAGE_ID}`;
+modeEl.textContent = store.mode === 'demo' ? 'Demo mode — saved in this browser' : 'Live';
 modeEl.className = `badge ${store.mode === 'demo' ? 'demo' : 'live'}`;
-$('#view-link').href = `index.html${STAGE_ID !== 'stage-1' ? `?stage=${STAGE_ID}` : ''}`;
 
 if (store.mode === 'supabase' && !(await store.auth.user())) {
   $('#login').hidden = false;
@@ -31,25 +32,97 @@ async function start() {
   $('#app').hidden = false;
   if (store.mode === 'supabase') $('#signout').hidden = false;
   if (store.mode === 'demo') $('#reset-demo').hidden = false;
-  saved = await store.load();
-  draft = clone(saved);
-  library = (await store.listTeams()).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  renderAll();
-  store.subscribe(s => {
-    if (!isDirty()) { saved = s; draft = clone(s); renderAll(); toast('Updated from another session'); }
-    else { saved = s; toast('Someone else saved changes — saving now will overwrite them'); }
-  });
+  index = await loadIndex(store, { migrate: true });
+  library = (await store.listTeams()).sort(byName);
+  const q = new URLSearchParams(location.search);
+  majorId = index.majors.some(m => m.id === q.get('major')) ? q.get('major') : index.majors[0].id;
+  stageN = Number(q.get('stage')) || major().activeStage || 1;
+  store.subscribeDoc('majors', idx => { if (idx?.majors) { index = idx; renderTabs(); renderMajor(); } });
+  await openStage();
 }
 
+const major = () => index.majors.find(m => m.id === majorId) || index.majors[0];
+const docId = () => stageDocId(majorId, stageN);
+
+async function openStage() {
+  unsubscribe?.();
+  saved = normalizeStage(await store.loadDoc(docId()));
+  draft = clone(saved);
+  unsubscribe = store.subscribeDoc(docId(), raw => {
+    const s = normalizeStage(raw);
+    if (!isDirty()) { saved = s; draft = clone(s); renderStage(); toast('Updated from another session'); }
+    else { saved = s; toast('Someone else saved this stage — saving now will overwrite their changes'); }
+  });
+  history.replaceState(null, '', `?major=${encodeURIComponent(majorId)}&stage=${stageN}`);
+  renderTabs(); renderMajor(); renderLibrary(); renderStage();
+}
+
+async function switchTo(m, n) {
+  if (isDirty() && !confirm('You have unsaved changes on this stage. Discard them?')) return;
+  majorId = m; stageN = n;
+  await openStage();
+}
+
+async function saveIndex() {
+  try { await store.saveDoc('majors', index); }
+  catch (err) { toast(`Could not save: ${err.message}`); }
+}
+
+/* ------------------------------------------------------------------ tabs */
+function renderTabs() {
+  $('#major-tabs').innerHTML = index.majors.map(m =>
+    `<button class="tab ${m.id === majorId ? 'on' : ''}" data-major="${esc(m.id)}">${esc(m.name || 'Untitled major')}</button>`).join('') +
+    `<button class="tab add" id="add-major" title="Add a major">+ New major</button>`;
+  $('#stage-tabs').innerHTML = STAGES.map(n =>
+    `<button class="tab ${n === stageN ? 'on' : ''}" data-stage="${n}">Stage ${n}${major().activeStage === n ? ' <span class="live-dot" title="Shown on the public page"></span>' : ''}</button>`).join('');
+  $('#view-link').href = `singapore26.html?major=${encodeURIComponent(majorId)}&stage=${stageN}`;
+}
+$('#major-tabs').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'add-major') {
+    if (isDirty() && !confirm('You have unsaved changes on this stage. Discard them?')) return;
+    const m = { id: newMajorId(), name: 'New Major', teams: [], activeStage: 1 };
+    index.majors.push(m); await saveIndex();
+    majorId = m.id; stageN = 1; await openStage();
+    $('#major-name').select();
+    return;
+  }
+  if (b.dataset.major && b.dataset.major !== majorId) switchTo(b.dataset.major, major().activeStage || 1);
+});
+$('#stage-tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-stage]');
+  if (b && Number(b.dataset.stage) !== stageN) switchTo(majorId, Number(b.dataset.stage));
+});
+
+/* ------------------------------------------------------------------ major settings */
+function renderMajor() {
+  const m = major();
+  if (document.activeElement !== $('#major-name')) $('#major-name').value = m.name || '';
+  $('#major-active').innerHTML = STAGES.map(n => `<option value="${n}" ${m.activeStage === n ? 'selected' : ''}>Stage ${n}</option>`).join('');
+  const n = (m.teams || []).length;
+  $('#major-count').textContent = `${n} / ${TEAMS_PER_MAJOR}`;
+  $('#major-count').classList.toggle('over', n > TEAMS_PER_MAJOR);
+  renderHeader();
+}
+let nameTimer;
+$('#major-name').addEventListener('input', e => {
+  major().name = e.target.value;
+  renderTabs(); renderHeader();
+  clearTimeout(nameTimer); nameTimer = setTimeout(saveIndex, 500);
+});
+$('#major-active').addEventListener('change', async e => {
+  major().activeStage = Number(e.target.value);
+  await saveIndex(); renderTabs(); toast(`The public page now shows Stage ${e.target.value}`);
+});
+
 /* ------------------------------------------------------------------ state helpers */
-const isDirty = () => JSON.stringify(saved) !== JSON.stringify(draft);
-function changed({ teams = false, seeds = false, matches = true } = {}) {
-  if (teams) renderLibrary();
-  if (seeds) renderSeeds();
+const isDirty = () => draft && JSON.stringify(saved) !== JSON.stringify(draft);
+function changed({ seeds = false, matches = true } = {}) {
+  if (seeds) { renderSeeds(); renderLibrary(); }
   if (matches) renderRounds();
   $('#savebar').hidden = !isDirty();
 }
-function renderAll() { renderLibrary(); renderSeeds(); renderRounds(); renderHeader(); $('#savebar').hidden = !isDirty(); }
+function renderStage() { renderSeeds(); renderRounds(); renderHeader(); renderLibrary(); $('#savebar').hidden = !isDirty(); }
 
 function assignSeed(seed, teamId) {
   const teams = draft.teams.filter(t => t.seed !== seed);
@@ -58,13 +131,15 @@ function assignSeed(seed, teamId) {
     const lib = library.find(t => t.id === teamId);
     const existing = teams.find(t => t.id === teamId);
     if (existing) {
-      // Swap: the previous occupant of `seed` takes this team's old seed.
-      if (occupant) teams.push({ ...occupant, seed: existing.seed });
+      if (occupant) teams.push({ ...occupant, seed: existing.seed });   // swap
       existing.seed = seed;
     } else if (lib) teams.push({ id: lib.id, name: lib.name, logo: lib.logo, seed });
   }
   draft.teams = teams.sort((a, b) => a.seed - b.seed);
+  // Seeding a team adds it to this major
+  if (teamId && !major().teams.includes(teamId)) { major().teams.push(teamId); saveIndex(); renderMajor(); }
 }
+const matchesSearch = (t, q) => !q || t.name.toLowerCase().includes(q.toLowerCase());
 
 /* ------------------------------------------------------------------ teams library */
 const drop = $('#drop');
@@ -85,79 +160,123 @@ async function uploadFiles(files) {
       team = team ? await store.updateTeam(team.id, { file }) : await store.addTeam(file, name);
       library = [...library.filter(t => t.id !== team.id), team];
       syncTeam(team);
+      if (!major().teams.includes(team.id)) major().teams.push(team.id);   // new uploads join the current major
       const seed = seedFromFile(file.name);
       if (seed) { assignSeed(seed, team.id); seeded++; }
     } catch (err) { toast(`${file.name}: ${err.message}`); }
   }
-  library.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  changed({ teams: true, seeds: true });
+  library.sort(byName);
+  await saveIndex();
+  renderMajor(); changed({ seeds: true });
   toast(`Added ${files.length} team${files.length > 1 ? 's' : ''}${seeded ? `, seeded ${seeded}` : ''}`);
 }
-
-// Keep the stage's copy of a team's name/logo in step with the library.
-function syncTeam(team) {
-  for (const t of draft.teams) if (t.id === team.id) { t.name = team.name; t.logo = team.logo; }
-}
+function syncTeam(team) { for (const t of draft.teams) if (t.id === team.id) { t.name = team.name; t.logo = team.logo; } }
 
 function renderLibrary() {
+  if (!draft) return;
+  const inMajor = new Set(major().teams || []);
   const seedOf = id => draft.teams.find(t => t.id === id)?.seed;
-  $('#library').innerHTML = library.length ? library.map(t => `
-    <div class="team-card" draggable="true" data-id="${esc(t.id)}">
+  const list = library.filter(t => (showFilter === 'all' || inMajor.has(t.id)) && matchesSearch(t, search));
+  $('#library').innerHTML = list.length ? list.map(t => `
+    <div class="team-card ${inMajor.has(t.id) ? 'in' : ''}" draggable="true" data-id="${esc(t.id)}">
       <label class="logo-btn" title="Replace logo"><img src="${esc(t.logo)}" alt=""><input type="file" accept="image/*" hidden data-replace="${esc(t.id)}"></label>
       <input value="${esc(t.name)}" data-rename="${esc(t.id)}" aria-label="Team name">
-      <button class="x" data-delete="${esc(t.id)}" title="Remove from library">×</button>
-      ${seedOf(t.id) ? `<span class="seed-tag">Seed ${seedOf(t.id)}</span>` : ''}
-    </div>`).join('') : `<p class="empty-note">No teams yet.</p>`;
+      <label class="pick" title="In this major"><input type="checkbox" data-member="${esc(t.id)}" ${inMajor.has(t.id) ? 'checked' : ''}><span></span></label>
+      <span class="seed-tag">${seedOf(t.id) ? `Stage ${stageN} · seed ${seedOf(t.id)}` : ''}</span>
+      <button class="x" data-delete="${esc(t.id)}" title="Delete from the library (every major)">×</button>
+    </div>`).join('')
+    : `<p class="empty-note">${search ? 'No teams match.' : showFilter === 'major' ? 'No teams in this major yet. Switch to “All teams” to pick them, or drop logos above.' : 'No teams yet.'}</p>`;
 }
-
+$('#team-search').addEventListener('input', e => { search = e.target.value.trim(); renderLibrary(); });
+document.querySelectorAll('[data-show]').forEach(b => b.addEventListener('click', () => {
+  showFilter = b.dataset.show;
+  document.querySelectorAll('[data-show]').forEach(x => x.classList.toggle('on', x === b));
+  renderLibrary();
+}));
 $('#library').addEventListener('change', async e => {
-  const id = e.target.dataset.rename || e.target.dataset.replace;
+  const el = e.target;
+  if (el.dataset.member) {
+    const id = el.dataset.member, m = major();
+    if (el.checked) { if (!m.teams.includes(id)) m.teams.push(id); }
+    else m.teams = m.teams.filter(x => x !== id);
+    if (m.teams.length > TEAMS_PER_MAJOR) toast(`That's ${m.teams.length} teams — a major has ${TEAMS_PER_MAJOR}`);
+    await saveIndex(); renderMajor(); renderLibrary();
+    return;
+  }
+  const id = el.dataset.rename || el.dataset.replace;
   if (!id) return;
   try {
-    const patch = e.target.dataset.rename ? { name: e.target.value.trim() } : { file: e.target.files[0] };
+    const patch = el.dataset.rename ? { name: el.value.trim() } : { file: el.files[0] };
     if ('name' in patch && !patch.name) return renderLibrary();
     const team = await store.updateTeam(id, patch);
     library = library.map(t => t.id === id ? team : t);
     syncTeam(team);
-    changed({ teams: !!patch.file, seeds: true });
+    changed({ seeds: true });
   } catch (err) { toast(err.message); }
 });
 $('#library').addEventListener('click', async e => {
   const id = e.target.dataset.delete;
   if (!id) return;
-  if (!confirm('Remove this team from the library? It stays in any stage it is already seeded in.')) return;
+  if (!confirm('Delete this team from the shared library? It stays in any stage it is already seeded in.')) return;
   await store.deleteTeam(id);
   library = library.filter(t => t.id !== id);
-  renderLibrary(); renderSeeds();
+  for (const m of index.majors) m.teams = (m.teams || []).filter(x => x !== id);
+  await saveIndex(); renderMajor(); renderLibrary(); renderSeeds();
 });
 $('#library').addEventListener('dragstart', e => {
   const card = e.target.closest('.team-card');
   if (card) e.dataTransfer.setData('text/team', card.dataset.id);
 });
 
-/* ------------------------------------------------------------------ seeding */
+/* ------------------------------------------------------------------ seeding (searchable picker) */
 function renderSeeds() {
-  const options = id => `<option value="">— empty —</option>` + library.map(t =>
-    `<option value="${esc(t.id)}" ${t.id === id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
   const rows = [];
   for (let s = 1; s <= 16; s++) {
     const t = draft.teams.find(x => x.seed === s);
-    // A seeded team that was deleted from the library still needs to show.
-    const extra = t && !library.some(l => l.id === t.id) ? `<option value="${esc(t.id)}" selected>${esc(t.name)}</option>` : '';
     rows.push(`<div class="seed-row" data-seed="${s}">
       <span class="num">${s}</span>
-      ${t ? `<img class="logo" src="${esc(t.logo)}" alt="">` : '<span></span>'}
-      <select data-seed-select="${s}" aria-label="Seed ${s}">${options(t?.id)}${extra}</select>
+      <button class="seed-pick" data-pick="${s}">
+        ${t ? `<img class="logo" src="${esc(t.logo)}" alt=""><span>${esc(t.name)}</span>` : '<span class="muted">Choose a team…</span>'}
+      </button>
     </div>`);
   }
   $('#seeds').innerHTML = rows.join('');
 }
-$('#seeds').addEventListener('change', e => {
-  const s = Number(e.target.dataset.seedSelect);
-  if (!s) return;
-  assignSeed(s, e.target.value);
-  changed({ teams: true, seeds: true });
+const picker = $('#picker'), pickerSearch = $('#picker-search'), pickerList = $('#picker-list');
+let pickSeed = null;
+function openPicker(btn) {
+  pickSeed = Number(btn.dataset.pick);
+  const r = btn.getBoundingClientRect();
+  picker.hidden = false;
+  picker.style.left = `${Math.min(r.left, innerWidth - picker.offsetWidth - 12)}px`;
+  picker.style.top = `${r.bottom + 6 + scrollY}px`;
+  pickerSearch.value = '';
+  renderPicker();
+  pickerSearch.focus();
+}
+function renderPicker() {
+  const q = pickerSearch.value.trim();
+  const inMajor = new Set(major().teams || []);
+  const pool = inMajor.size ? library.filter(t => inMajor.has(t.id)) : library;
+  const seedOf = id => draft.teams.find(t => t.id === id)?.seed;
+  const list = pool.filter(t => matchesSearch(t, q));
+  pickerList.innerHTML = `<button class="pick-item" data-choose="">— empty —</button>` + list.map(t =>
+    `<button class="pick-item" data-choose="${esc(t.id)}"><img src="${esc(t.logo)}" alt=""><span>${esc(t.name)}</span>${seedOf(t.id) ? `<em>seed ${seedOf(t.id)}</em>` : ''}</button>`).join('') +
+    (!list.length ? `<p class="empty-note">No match${inMajor.size ? ' in this major' : ''}.</p>` : '');
+}
+pickerSearch.addEventListener('input', renderPicker);
+pickerSearch.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { pickerList.querySelector('.pick-item:not([data-choose=""])')?.click(); }
+  if (e.key === 'Escape') picker.hidden = true;
 });
+pickerList.addEventListener('click', e => {
+  const b = e.target.closest('[data-choose]'); if (!b) return;
+  assignSeed(pickSeed, b.dataset.choose);
+  picker.hidden = true;
+  changed({ seeds: true });
+});
+$('#seeds').addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (b) openPicker(b); });
+document.addEventListener('pointerdown', e => { if (!picker.hidden && !picker.contains(e.target) && !e.target.closest('[data-pick]')) picker.hidden = true; });
 $('#seeds').addEventListener('dragover', e => {
   const row = e.target.closest('.seed-row');
   if (row && e.dataTransfer.types.includes('text/team')) { e.preventDefault(); document.querySelectorAll('.seed-row.over').forEach(r => r.classList.remove('over')); row.classList.add('over'); }
@@ -169,7 +288,7 @@ $('#seeds').addEventListener('drop', e => {
   if (!row || !id) return;
   e.preventDefault();
   assignSeed(Number(row.dataset.seed), id);
-  changed({ teams: true, seeds: true });
+  changed({ seeds: true });
 });
 
 /* ------------------------------------------------------------------ matches */
@@ -285,22 +404,28 @@ $('#rounds').addEventListener('click', e => {
 
 /* ------------------------------------------------------------------ header text */
 function renderHeader() {
-  document.querySelectorAll('[data-header]').forEach(i => { i.value = draft.header[i.dataset.header] || ''; });
+  if (!draft) return;
+  const auto = autoHeader(major(), stageN);
+  document.querySelectorAll('[data-header]').forEach(i => {
+    i.placeholder = auto[i.dataset.header] || '';
+    if (document.activeElement !== i) i.value = draft.header[i.dataset.header] || '';
+  });
 }
 document.querySelectorAll('[data-header]').forEach(i => i.addEventListener('input', () => {
   draft.header[i.dataset.header] = i.value; changed({ matches: false });
 }));
 
 /* ------------------------------------------------------------------ save */
-$('#discard').addEventListener('click', () => { draft = clone(saved); renderAll(); });
+$('#discard').addEventListener('click', () => { draft = clone(saved); renderStage(); });
 $('#save').addEventListener('click', async () => {
   const d = diffForSave(saved, draft);
   if (d.cleared.length || d.changedFrames.length) {
     const names = Object.fromEntries(draft.teams.map(t => [t.id, t.name]));
     const describe = k => {
       const [fid, a, b] = k.split('|');
-      const r = readResult(draft.results[k], draft.frames[fid]?.bestOf || 1);
-      return `<li>${label(fid)}: ${esc(names[a] || a)} vs ${esc(names[b] || b)}${r.started ? ` (${r.display.join(r.maps.length > 1 || draft.frames[fid]?.bestOf === 3 ? '-' : ':')})` : ''}</li>`;
+      const bo = draft.frames[fid]?.bestOf || 1;
+      const r = readResult(draft.results[k], bo);
+      return `<li>${label(fid)}: ${esc(names[a] || a)} vs ${esc(names[b] || b)}${r.started ? ` (${r.display.join(bo === 1 ? ':' : '-')})` : ''}</li>`;
     };
     $('#confirm-body').innerHTML = `
       ${d.changedFrames.length ? `<p>New matchups will be drawn in: <strong>${d.changedFrames.map(label).join(', ')}</strong>.</p>` : ''}
@@ -313,10 +438,10 @@ $('#save').addEventListener('click', async () => {
   const btn = $('#save'); btn.disabled = true;
   try {
     draft = pruneOrphans(draft);
-    await store.save(draft);
+    await store.saveDoc(docId(), draft);
     saved = clone(draft);
-    renderAll();
-    toast('Saved — the bracket is updated');
+    renderStage();
+    toast(`Saved ${major().name} · Stage ${stageN}`);
   } catch (err) { toast(`Save failed: ${err.message}`); }
   finally { btn.disabled = false; }
 });
@@ -325,27 +450,25 @@ $('#save').addEventListener('click', async () => {
 $('#export').addEventListener('click', () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' }));
-  a.download = `${STAGE_ID}.json`; a.click();
+  a.download = `${majorId}-stage-${stageN}.json`; a.click();
 });
 $('#import').addEventListener('change', async e => {
   try {
-    const s = JSON.parse(await e.target.files[0].text());
-    const d = defaultState();
-    draft = { ...d, ...s, header: { ...d.header, ...s.header }, frames: { ...d.frames, ...s.frames } };
-    renderAll(); toast('Imported — review and save');
+    draft = normalizeStage(JSON.parse(await e.target.files[0].text()));
+    renderStage(); toast('Imported — review and save');
   } catch { toast('That file is not a valid bracket export'); }
   e.target.value = '';
 });
 $('#reset-results').addEventListener('click', () => {
-  if (!confirm('Clear every score and manual matchup? Teams and seeds stay.')) return;
+  if (!confirm(`Clear every score and manual matchup in Stage ${stageN}? Teams and seeds stay.`)) return;
   draft.results = {}; draft.overrides = {}; changed();
 });
 $('#reset-demo').addEventListener('click', () => {
   if (!confirm('Reset the demo to its sample data?')) return;
-  store.resetDemo(); location.reload();
+  store.resetDemo(); location.href = 'admin.html';
 });
 $('#signout').addEventListener('click', async () => { await store.auth.signOut(); location.reload(); });
-addEventListener('beforeunload', e => { if (draft && isDirty()) e.preventDefault(); });
+addEventListener('beforeunload', e => { if (isDirty()) e.preventDefault(); });
 
 let toastTimer;
 function toast(msg) {
