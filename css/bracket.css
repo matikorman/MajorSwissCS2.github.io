@@ -147,13 +147,13 @@ img { -webkit-user-drag: none; user-select: none; }
   position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); opacity: 0;
   /* name 22.5dp + gap 1.5dp + score 37dp = 61dp, inside the 62dp highlight.
      Widest real cases at these sizes: "anub" 22.1dp, "22:20" 36.5dp. */
-  display: grid; grid-template-columns: calc(22 * var(--u)) calc(37 * var(--u)); column-gap: calc(1 * var(--u));
+  display: grid; grid-template-columns: calc(20 * var(--u)) calc(36 * var(--u)); column-gap: 0;
   align-items: center; white-space: nowrap;
-  font-size: calc(14 * var(--u)); line-height: calc(20 * var(--u)); color: rgba(255,255,255,.6);
+  font-size: calc(14 * var(--u)); line-height: calc(16 * var(--u)); color: rgba(255,255,255,.6);
 }
 .map-line.no-names { grid-template-columns: calc(37 * var(--u)); }
 .map-line .sep { padding: 0; }
-.map-name { text-align: left; font-size: calc(9 * var(--u)); overflow: hidden; }   
+.map-name { text-align: left; font-size: calc(9 * var(--u)); overflow: hidden; padding-left: calc(3 * var(--u)); }   
 .map-score { display: flex; justify-content: center; }
 .map-score .tbd { opacity: .6; }
 .map-line .score.win { color: var(--win); }
@@ -194,3 +194,17 @@ img { -webkit-user-drag: none; user-select: none; }
   padding: calc(3 * var(--u)) calc(4 * var(--u)); font-size: calc(10 * var(--u)); opacity: 0.5;
 }
 .tt-opps[hidden] { display: none; }
+
+/* Series hover: align map scores on the colon, pad map names off the box edge */
+
+/* Score as three columns: left score right-aligned | colon | right score left-aligned,
+   so the colon sits in the same place on every row */
+.map-score {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+.map-score .score:first-child { text-align: right; }
+.map-score .score:last-child  { text-align: left; }
+.map-score .sep { padding: 0; }
+.map-score .tbd { grid-column: 2; }   /* an unplayed map's "–" sits on the colon line */
