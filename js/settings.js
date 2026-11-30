@@ -45,7 +45,7 @@ export const GLOW = {
   strokeOpacity: 0.5,         // the 1px outline
   strokeBlur: 1,            // dp gaussian blur of the 1px outline (0 = crisp)
   outerSize: 12,              // dp
-  outerSpreadRest: 0.0,       // spread at resting size (0..1)
+  outerSpreadRest: 0.2,       // spread at resting size (0..1)
   outerSpreadScaled: 0.2,     // spread when scaled up
   outerOpacity: 8,
   shadowSize: 200,            // dp (drop shadow, linear falloff)
