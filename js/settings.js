@@ -14,7 +14,7 @@ export const LAYOUT = {
 };
 
 export const MOTION = {
-  scale: 1.8,             // hover / tap scale
+  scale: 1.5,             // hover / tap scale
   duration: 500,          // ms, every scale / push / dim animation
   easeK: 10.5,            // exponential ease-out steepness (10.5 ≈ 96% of the change in the first 150 ms)
   pushMax: 24,            // dp a neighbour is pushed when it is close
