@@ -1,6 +1,7 @@
 // Public bracket page: renders the Swiss stage, drives hover/tap motion and the glass shader.
 import { FRAMES, compute, mapSide } from './swiss.js';
-import { createStore } from './store.js';
+import { createStore, normalizeStage } from './store.js';
+import { loadIndex, stageDocId, headerFor, DEFAULT_MAJOR } from './majors.js';
 import { createGlass } from './glass.js';
 
 import { LAYOUT, MOTION, TOOLTIP, GLASS, LABELS } from './settings.js';
@@ -68,16 +69,17 @@ for (const f of FRAMES) {
 const dim = new Tween(0);
 
 /* ---------------------------------------------------------------- data → DOM */
-let state = null, teamById = {}, lit = new Set(), bracket = null;
+let state = null, teamById = {}, lit = new Set(), bracket = null, major = DEFAULT_MAJOR, stageN = 1;
 
 function render() {
   bracket = compute(state);
   teamById = Object.fromEntries(state.teams.map(t => [t.id, t]));
-  $('h-l1').textContent = state.header.line1;
-  $('h-l2').textContent = state.header.line2;
-  $('h-stage').textContent = state.header.stage;
+  const head = headerFor(state, major, stageN);
+  $('h-l1').textContent = head.line1;
+  $('h-l2').textContent = head.line2;
+  $('h-stage').textContent = head.stage;
   if (L.pageW) buildTitle();
-  document.title = `${state.header.line1} ${state.header.line2} — ${state.header.stage}`;
+  document.title = [head.line1, head.line2].filter(Boolean).join(' ') + (head.stage ? ` — ${head.stage}` : '');
   // "Lit" frames get the neon glow: the round being played now, plus any occupied Advanced/Eliminated frame.
   const current = bracket.rounds.find(r => !r.complete);
   lit = new Set(current ? current.frames : []);
@@ -279,6 +281,7 @@ function scheduleTip(el) {
 function showTip(el) {
   const t = teamById[el.dataset.team];
   if (!t || !document.contains(el)) return;
+  if (tipTarget && tipTarget !== el) hideTip();   // restore the previous logo and highlights first
   tipTarget = el;
   tipImg.src = t.logo; tipImg.alt = '';
   fillTip(t);
@@ -491,9 +494,23 @@ window.visualViewport?.addEventListener('resize', () => { if (Math.abs(scroller.
 portraitPhone.addEventListener?.('change', layout);
 
 /* ---------------------------------------------------------------- boot */
+// Which major / stage: ?major= overrides the page's <meta name="major">; ?stage= overrides the major's public stage.
+const params = new URLSearchParams(location.search);
+const majorId = params.get('major') || document.querySelector('meta[name="major"]')?.content || DEFAULT_MAJOR.id;
 const store = await createStore();
-state = await store.load();
+const index = await loadIndex(store);
+major = index.majors.find(m => m.id === majorId) || { ...DEFAULT_MAJOR, id: majorId };
+stageN = Number(params.get('stage')) || major.activeStage || 1;
+const docId = stageDocId(major.id, stageN);
+let raw = await store.loadDoc(docId);
+if (!raw && index.legacy?.stage === stageN) raw = index.legacy.state;   // not yet migrated by the admin
+state = normalizeStage(raw);
 render();
 layout();
-store.subscribe(s => { state = s; render(); updateGhosts(); requestRender(); });
+store.subscribeDoc(docId, s => { state = normalizeStage(s); render(); updateGhosts(); requestRender(); });
+// If the admin switches which stage this page shows, follow it (unless a stage was asked for in the URL)
+if (!params.get('stage')) store.subscribeDoc('majors', idx => {
+  const m = idx?.majors?.find(x => x.id === major.id);
+  if (m && m.activeStage !== stageN) location.reload();
+});
 document.fonts?.ready.then(() => { updateGhosts(); buildTitle(); requestRender(); });
