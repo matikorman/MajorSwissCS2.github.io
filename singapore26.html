@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PGL Major 2026 Singapore — Stage 1</title>
+  <link rel="stylesheet" href="css/fonts.css">
+  <link rel="stylesheet" href="css/bracket.css">
+</head>
+<body>
+  <canvas id="glass" aria-hidden="true"></canvas>
+  <div id="scroller">
+  <main id="page" aria-label="Swiss stage bracket">
+    <header class="header" id="header">
+      <h1 class="l1" id="h-l1"></h1>
+      <p class="l2" id="h-l2"></p>
+      <p class="stage" id="h-stage"></p>
+    </header>
+  </main>
+  </div>
+  <div id="tooltip" role="tooltip">
+    <img alt="">
+    <div class="tt-info">
+      <div class="tt-head"><span class="tt-name"></span><span class="tt-rec"></span></div>
+      <div class="tt-row"><span class="tt-seed"></span><span class="tt-bh" title="Difficulty (Buchholz) score"></span></div>
+      <div class="tt-opps"></div>
+    </div>
+  </div>
+  <script type="module" src="js/bracket.js"></script>
+</body>
+</html>
