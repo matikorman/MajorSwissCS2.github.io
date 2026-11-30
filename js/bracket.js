@@ -248,7 +248,7 @@ function setActive(id) {
   }
   dim.set(A ? DIM_MAX : 0, now);
   if (!A) hideTip();
-  if (mapsOpen && mapsOpen.frameEl.dataset.frame !== id) closeMaps();
+  if (mapsOpen && mapsOpen.stats.closest('.frame')?.dataset.frame !== id) closeMaps();
   run();
 }
 // Shift needed to bring [lo, hi] inside [min, max] (centred if it can't fit)
@@ -413,48 +413,45 @@ const isHover = e => e.pointerType === 'mouse' && canHover.matches;
 
 /* ---------------------------------------------------------------- map scores on hover
    Hovering a Bo3 series score crossfades it into the individual map scores, stacked vertically and
-   centred in the frame. They fly out from the series score with the same easing/timing as the scaling. */
-let mapsOpen = null;   // { stats, layer, lines: [{ el, from }] }
+   centred on that matchup row. They fly out from the series score with the same easing/timing as the scaling. */
+let mapsOpen = null;   // { stats, layer, lines }
 const EASE_CSS = (() => {
   const pts = Array.from({ length: 41 }, (_, i) => ease(i / 40).toFixed(4)).join(', ');
   return CSS.supports('transition-timing-function', `linear(${pts})`) ? `linear(${pts})` : 'cubic-bezier(0.05, 0.7, 0.1, 1)';
 })();
-const ROW_Y = row => 59 + 16 + row * 80 + 32;   // dp: centre of a matchup row inside its frame
-const LINE_H = 20;                               // dp between stacked map scores
+const LINE_H = 20;   // dp between stacked map scores (3 maps fit the 64dp matchup)
 
 function openMaps(stats) {
   if (mapsOpen?.stats === stats) return;
   closeMaps();
-  const frameEl = stats.closest('.frame'), f = FRAMES.find(x => x.id === frameEl.dataset.frame);
   const maps = JSON.parse(stats.dataset.maps || '[]');
   if (!maps.length) return;
-  const from = ROW_Y(+stats.dataset.row);
   const layer = document.createElement('div');
   layer.className = 'map-layer';
-  const tr = `top ${DURATION}ms ${EASE_CSS}, opacity ${DURATION}ms ${EASE_CSS}`;
+  const tr = `transform ${DURATION}ms ${EASE_CSS}, opacity ${DURATION}ms ${EASE_CSS}`;
   const lines = maps.map((m, j) => {
     const side = mapSide(m);
     const el = document.createElement('div');
     el.className = 'map-line';
     el.innerHTML = `<span class="score ${side === null ? '' : side === 0 ? 'win' : 'lose'}">${m[0]}</span><span class="sep">:</span>` +
       `<span class="score ${side === null ? '' : side === 1 ? 'win' : 'lose'}">${m[1]}</span>`;
-    el.style.top = `calc(${from} * var(--u))`;
     el.style.transition = tr;
     layer.appendChild(el);
-    return { el, from, to: f.h / 2 + (j - (maps.length - 1) / 2) * LINE_H };
+    return { el, to: (j - (maps.length - 1) / 2) * LINE_H };   // dp offset from the matchup's centre
   });
-  frameEl.appendChild(layer);
-  frameEl.querySelectorAll('.stats').forEach(s => { s.style.transition = `opacity ${DURATION}ms ${EASE_CSS}`; s.classList.add('maps-hidden'); });
-  layer.getBoundingClientRect();   // commit the start positions before animating
-  for (const l of lines) { l.el.style.top = `calc(${l.to} * var(--u))`; l.el.style.opacity = '1'; }
-  mapsOpen = { stats, layer, lines, frameEl };
+  stats.style.setProperty('--fade', `${DURATION}ms ${EASE_CSS}`);
+  stats.appendChild(layer);
+  stats.classList.add('maps-open');      // grows the hover target to 64×64dp and fades the series score
+  layer.getBoundingClientRect();         // commit the start positions (all at the centre) before animating
+  for (const l of lines) { l.el.style.transform = `translate(-50%, calc(-50% + ${l.to} * var(--u)))`; l.el.style.opacity = '1'; }
+  mapsOpen = { stats, layer, lines };
 }
 function closeMaps() {
   if (!mapsOpen) return;
-  const { layer, lines, frameEl } = mapsOpen;
+  const { stats, layer, lines } = mapsOpen;
   mapsOpen = null;
-  for (const l of lines) { l.el.style.top = `calc(${l.from} * var(--u))`; l.el.style.opacity = '0'; }
-  frameEl.querySelectorAll('.stats').forEach(s => s.classList.remove('maps-hidden'));
+  for (const l of lines) { l.el.style.transform = ''; l.el.style.opacity = '0'; }
+  stats.classList.remove('maps-open');
   setTimeout(() => layer.remove(), DURATION);
 }
 
