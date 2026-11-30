@@ -14,10 +14,10 @@ export const LAYOUT = {
 };
 
 export const MOTION = {
-  scale: 1.5,             // hover / tap scale
+  scale: 1.8,             // hover / tap scale
   duration: 500,          // ms, every scale / push / dim animation
   easeK: 10.5,            // exponential ease-out steepness (10.5 ≈ 96% of the change in the first 150 ms)
-  pushMax: 16,            // dp a neighbour is pushed when it is close
+  pushMax: 24,            // dp a neighbour is pushed when it is close
   pushNear: 200,          // dp: at or below this distance the push is pushMax
   pushFar: 550,           // dp: at or beyond this distance the push is 0 (linear in between)
   delayNear: 50,         // ms translation delay for close neighbours
@@ -26,11 +26,11 @@ export const MOTION = {
 };
 
 export const TOOLTIP = {
-  delay: 1500,            // ms of hovering a logo before the tooltip appears
+  delay: 1200,            // ms of hovering a logo before the tooltip appears
   fade: 200,               // ms fade in / out
   logoFadeDelay: 30,      // ms before the hovered logo underneath starts fading out (avoids a blurred double)
-  logoFade: 170,           // ms fade-out of that logo
-  highlight: 1.3,        // brightness of every match involving the hovered team (1 = just undimmed)
+  logoFade: 100,           // ms fade-out of that logo
+  highlight: 1.4,        // brightness of every match involving the hovered team (1 = just undimmed)
   blur: 3.5,              // dp backdrop blur (Figma "Sample Tooltip")
 };
 
@@ -40,8 +40,8 @@ export const GLOW = {
   color: [1.0, 1.0, 1.0],     // light colour (white keeps the background's hue: green / yellow / orange)
   // Vivid Light strength per effect, as Photoshop layer fill (1 = blow out completely, 0.5 = no effect)
   strokeFill: 0.1,
-  outerFill: 0.6,
-  shadowFill: 0.5,
+  outerFill: 0.5,
+  shadowFill: 0.4,
   strokeOpacity: 0.5,         // the 1px outline
   strokeBlur: 2,            // dp gaussian blur of the 1px outline (0 = crisp)
   outerSize: 10,              // dp
@@ -51,14 +51,14 @@ export const GLOW = {
   shadowSize: 200,            // dp (drop shadow, linear falloff)
   shadowSpreadRest: 0.3,
   shadowSpreadScaled: 0.36,
-  shadowOpacity: 0.7,
+  shadowOpacity: 0.8,
 };
 
 export const GLASS = {
   frost: 16,              // dp blur radius of the frosted glass
   refraction: 26,         // dp edge bending
   bevel: 22,              // dp width of the refracting / specular edge
-  milk: 1.0,             // brightness of the frosted body (1 = none)
+  milk: 0.8,             // brightness of the frosted body (1 = none)
   tint: 0.05,             // Figma fill rgba(184,255,197,0.05)
   liftBlur: 8,            // dp CSS blur a scaled frame applies to the frames it overlaps
 };
