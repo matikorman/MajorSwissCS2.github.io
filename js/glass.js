@@ -32,6 +32,7 @@ uniform vec4 uProp[MAX];    // radius px, unit (px per dp at this panel's scale)
 uniform int uExCount;
 uniform vec4 uEx[MAXEX];
 uniform float uExR[MAXEX];
+uniform float uExG[MAXEX];  // brightness of each exempt rect (1 = undimmed)
 uniform float uDim;
 uniform sampler2D uTitle;
 uniform vec4 uTitleRect;
@@ -148,12 +149,13 @@ void main() {
   }
 
   // Dim, except exempt rects
-  float keep = 0.0;
+  float fac = 1.0 - uDim;
   for (int i = 0; i < MAXEX; i++) {
     if (i >= uExCount) break;
-    keep = max(keep, 1.0 - smoothstep(-0.5, 0.5, sdRound(p - uEx[i].xy, uEx[i].zw, uExR[i])));
+    float c = 1.0 - smoothstep(-0.5, 0.5, sdRound(p - uEx[i].xy, uEx[i].zw, uExR[i]));
+    fac = max(fac, mix(1.0 - uDim, uExG[i], c));
   }
-  col *= 1.0 - uDim * (1.0 - keep);
+  col *= fac;
 
   // Neon of scaled (or returning) frames goes on top of the dim, so it can still reach full white
   for (int i = 0; i < MAX; i++) {
@@ -191,7 +193,7 @@ export function createGlass(canvas, imageUrl) {
 
   const U = n => gl.getUniformLocation(prog, n);
   const u = { res: U('uRes'), dpr: U('uDpr'), scroll: U('uScroll'), page: U('uPage'), img: U('uImg'), bg: U('uBg'),
-    count: U('uCount'), rect: U('uRect'), prop: U('uProp'), exCount: U('uExCount'), ex: U('uEx'), exR: U('uExR'),
+    count: U('uCount'), rect: U('uRect'), prop: U('uProp'), exCount: U('uExCount'), ex: U('uEx'), exR: U('uExR'), exG: U('uExG'),
     dim: U('uDim'), title: U('uTitle'), titleRect: U('uTitleRect') };
 
   const tex = gl.createTexture(), titleTex = gl.createTexture();
@@ -222,7 +224,7 @@ export function createGlass(canvas, imageUrl) {
   img.src = imageUrl;
 
   const rectArr = new Float32Array(MAX * 4), propArr = new Float32Array(MAX * 4);
-  const exArr = new Float32Array(MAXEX * 4), exR = new Float32Array(MAXEX);
+  const exArr = new Float32Array(MAXEX * 4), exR = new Float32Array(MAXEX), exG = new Float32Array(MAXEX);
   return {
     set onReady(fn) { onReady = fn; },
     setTitle(c, rect) {
@@ -244,13 +246,13 @@ export function createGlass(canvas, imageUrl) {
       const list = panels.filter(p => p.cx + p.hw + reach(p) > 0 && p.cx - p.hw - reach(p) < w).slice(-MAX);
       list.forEach((p, i) => { rectArr.set([p.cx, p.cy, p.hw, p.hh], i * 4); propArr.set([p.r, p.unit, p.lit || 0, p.prog || 0], i * 4); });
       const ex = exempt.slice(0, MAXEX);
-      ex.forEach((p, i) => { exArr.set([p.cx, p.cy, p.hw, p.hh], i * 4); exR[i] = p.r; });
+      ex.forEach((p, i) => { exArr.set([p.cx, p.cy, p.hw, p.hh], i * 4); exR[i] = p.r; exG[i] = p.gain ?? 1; });
       gl.uniform2f(u.res, w, h); gl.uniform1f(u.dpr, dpr);
       gl.uniform2f(u.scroll, scrollX, scrollY); gl.uniform2f(u.page, pageW, pageH);
       gl.uniform2f(u.img, imgSize[0], imgSize[1]); gl.uniform1i(u.bg, 0);
       gl.uniform1i(u.count, list.length);
       gl.uniform4fv(u.rect, rectArr); gl.uniform4fv(u.prop, propArr);
-      gl.uniform1i(u.exCount, ex.length); gl.uniform4fv(u.ex, exArr); gl.uniform1fv(u.exR, exR);
+      gl.uniform1i(u.exCount, ex.length); gl.uniform4fv(u.ex, exArr); gl.uniform1fv(u.exR, exR); gl.uniform1fv(u.exG, exG);
       gl.uniform1f(u.dim, dim);
       gl.uniform1i(u.title, 1); gl.uniform4f(u.titleRect, ...titleRect);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
