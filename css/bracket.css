@@ -131,7 +131,7 @@ img { -webkit-user-drag: none; user-select: none; }
    The visible highlight (::before) stays 62dp wide so it never overlaps the team logos. */
 .stats .hitbox { position: absolute; left: 50%; top: 50%; width: 100%; height: 100%; transform: translate(-50%, -50%); }
 .stats .hitbox::before {
-  content: ''; position: absolute; left: 50%; top: 50%; width: calc(62 * var(--u)); height: 100%;
+  content: ''; position: absolute; left: 50%; top: 50%; width: calc(63 * var(--u)); height: calc(63 * var(--u));
   transform: translate(-50%, -50%); border-radius: calc(14 * var(--u));
   background: rgba(255,255,255,0); box-shadow: inset 0 0 0 1px rgba(255,255,255,0);
   transition: background var(--fade, 500ms ease), box-shadow var(--fade, 500ms ease);
@@ -147,13 +147,13 @@ img { -webkit-user-drag: none; user-select: none; }
   position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); opacity: 0;
   /* name 22.5dp + gap 1.5dp + score 37dp = 61dp, inside the 62dp highlight.
      Widest real cases at these sizes: "anub" 22.1dp, "22:20" 36.5dp. */
-  display: grid; grid-template-columns: calc(22.5 * var(--u)) calc(37 * var(--u)); column-gap: calc(1.5 * var(--u));
+  display: grid; grid-template-columns: calc(22 * var(--u)) calc(37 * var(--u)); column-gap: calc(1 * var(--u));
   align-items: center; white-space: nowrap;
   font-size: calc(14 * var(--u)); line-height: calc(20 * var(--u)); color: rgba(255,255,255,.6);
 }
 .map-line.no-names { grid-template-columns: calc(37 * var(--u)); }
 .map-line .sep { padding: 0; }
-.map-name { text-align: left; font-size: calc(10.5 * var(--u)); overflow: hidden; }   /* 75% of the 14dp scores */
+.map-name { text-align: left; font-size: calc(9 * var(--u)); overflow: hidden; }   
 .map-score { display: flex; justify-content: center; }
 .map-score .tbd { opacity: .6; }
 .map-line .score.win { color: var(--win); }
@@ -176,7 +176,7 @@ img { -webkit-user-drag: none; user-select: none; }
   display: flex; align-items: center; gap: calc(5 * var(--u));
   padding: calc(9 * var(--u)) calc(15 * var(--u));
   border-radius: calc(32 * var(--u)); opacity: 0;
-  background: rgba(0, 0, 0, 0.17);                       /* rgba(39,39,39,.2) multiply */
+  background: rgba(0, 0, 0, 0.3);                       /* rgba(39,39,39,.2) multiply */
   border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow: 0 0 calc(62.1 * var(--u)) calc(20 * var(--u)) rgba(255, 255, 255, 0.07);
   -webkit-backdrop-filter: blur(calc(var(--tip-blur, 3.5) * var(--u)));
