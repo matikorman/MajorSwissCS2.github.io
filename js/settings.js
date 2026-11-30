@@ -28,9 +28,9 @@ export const MOTION = {
 export const TOOLTIP = {
   delay: 1500,            // ms of hovering a logo before the tooltip appears
   fade: 200,               // ms fade in / out
-  logoFadeDelay: 20,      // ms before the hovered logo underneath starts fading out (avoids a blurred double)
-  logoFade: 180,           // ms fade-out of that logo
-  highlight: 1.2,        // brightness of every match involving the hovered team (1 = just undimmed)
+  logoFadeDelay: 30,      // ms before the hovered logo underneath starts fading out (avoids a blurred double)
+  logoFade: 170,           // ms fade-out of that logo
+  highlight: 1.3,        // brightness of every match involving the hovered team (1 = just undimmed)
   blur: 3.5,              // dp backdrop blur (Figma "Sample Tooltip")
 };
 
@@ -47,7 +47,7 @@ export const GLOW = {
   outerSize: 10,              // dp
   outerSpreadRest: 0.0,       // spread at resting size (0..1)
   outerSpreadScaled: 0.2,     // spread when scaled up
-  outerOpacity: 2,
+  outerOpacity: 3,
   shadowSize: 200,            // dp (drop shadow, linear falloff)
   shadowSpreadRest: 0.3,
   shadowSpreadScaled: 0.36,
@@ -58,9 +58,26 @@ export const GLASS = {
   frost: 16,              // dp blur radius of the frosted glass
   refraction: 26,         // dp edge bending
   bevel: 22,              // dp width of the refracting / specular edge
-  milk: 1.02,             // brightness of the frosted body (1 = none)
+  milk: 1.0,             // brightness of the frosted body (1 = none)
   tint: 0.05,             // Figma fill rgba(184,255,197,0.05)
   liftBlur: 8,            // dp CSS blur a scaled frame applies to the frames it overlaps
+};
+
+// Cheaper glass for phones/tablets: no WebGL. Frosted panels use a pre-blurred copy of the background
+// (one small image, positioned per frame), lit frames get CSS neon tinted by the background behind them.
+export const MOBILE = {
+  mode: 'auto',           // 'auto' = cheap glass on mobile devices, 'cheap' = always, 'full' = always WebGL
+                          // (test either look on any device with ?glass=cheap or ?glass=full in the address)
+  frost: 28,              // dp blur radius of the frosted panels
+  brightness: 1.2,        // frosted panel brightness (1 = background as is)
+  saturation: 1.25,       // frosted panel saturation (1 = as is)
+  tint: 0.05,             // Figma tint rgba(184,255,197,…)
+  stroke: 0.22,           // 1px outline opacity on unlit frames
+  glow: true,             // neon on lit frames
+  glowStrength: 1,        // 0..2
+  liftBlur: false,        // blur what's under a scaled-up frame (nicer overlap, costs GPU time)
+  dim: 0.2,               // black overlay behind the scaled frame
+  titleColor: '#f0ff3c',  // title colour (the WebGL version blends it with Vivid Light)
 };
 
 export const TITLE = {
