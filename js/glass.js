@@ -238,7 +238,9 @@ export function createGlass(canvas, imageUrl) {
     /** panels: [{cx,cy,hw,hh,r,unit,lit,prog}] viewport px, bottom-most first; exempt: [{cx,cy,hw,hh,r}] */
     render({ panels, exempt = [], scrollX, scrollY, pageW, pageH, dim }) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = window.innerWidth, h = window.innerHeight;
+      // Size from the canvas's own box (the layout viewport), not window.innerWidth/innerHeight:
+      // on phones those follow the URL bar and pinch-zoom, which made the glass drift away from the DOM.
+      const w = canvas.clientWidth, h = canvas.clientHeight;
       const W = Math.round(w * dpr), H = Math.round(h * dpr);
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       gl.viewport(0, 0, W, H);
