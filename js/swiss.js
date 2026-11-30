@@ -36,7 +36,7 @@ export function defaultState() {
   for (const f of MATCH_FRAMES) frames[f.id] = { bestOf: defaultBestOf(f.id), date: '' };
   return {
     version: 1,
-    header: { line1: 'PGL MAJOR 2026', line2: 'SINGAPORE', stage: 'STAGE 1' },
+    header: { line1: '', line2: '', stage: '' },   // blank = automatic title from the major / stage tabs
     teams: [],          // { id, name, logo, seed }
     frames,             // { [frameId]: { bestOf, date } }
     results: {},        // { [matchKey]: { maps: [[left,right], ...] } }
