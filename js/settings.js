@@ -74,9 +74,9 @@ export const MOBILE = {
   tint: 0.05,             // Figma tint rgba(184,255,197,…)
   stroke: 0.22,           // 1px outline opacity on unlit frames
   glow: true,             // neon on lit frames
-  glowStrength: 1,        // 0..2
+  glowStrength: 2,        // 0..2
   liftBlur: false,        // blur what's under a scaled-up frame (nicer overlap, costs GPU time)
-  dim: 0.2,               // black overlay behind the scaled frame
+  dim: 0.15,               // black overlay behind the scaled frame
   titleColor: '#f0ff3c',  // title colour (the WebGL version blends it with Vivid Light)
 };
 
