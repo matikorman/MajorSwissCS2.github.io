@@ -1,157 +1,503 @@
-/* Swiss Bracket Future — public bracket page
-   Every size is in dp (Figma pixels). --u is the length of one dp on screen:
-   page scale (viewport height / 1753) × the frame's own hover scale.
-   Frames re-lay out at their real size instead of being bitmap-scaled, so text and logos stay crisp. */
-:root {
-  --win: #01dff9;
-  --lose: #ff7466;
-  --glass-tint: rgba(184, 255, 197, 0.05);
-  --muted: rgba(255, 255, 255, 0.45);
+// Admin portal: majors → stages. Teams library (shared), each major's 32 teams, seeding, scores, frame settings.
+import { createStore, normalizeStage } from './store.js';
+import { compute, diffForSave, pruneOrphans, MATCH_FRAMES, nameFromFile, seedFromFile, readResult } from './swiss.js';
+import { STAGES, TEAMS_PER_MAJOR, DEFAULT_MAJOR, stageDocId, autoHeader, loadIndex, newMajorId } from './majors.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clone = o => JSON.parse(JSON.stringify(o));
+const label = id => id.replace('-', ':');
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+
+let store, index, majorId, stageN, saved, draft, library = [], unsubscribe = null;
+let showFilter = 'major', search = '';
+
+/* ------------------------------------------------------------------ boot */
+store = await createStore();
+const modeEl = $('#mode');
+modeEl.textContent = store.mode === 'demo' ? 'Demo mode — saved in this browser' : 'Live';
+modeEl.className = `badge ${store.mode === 'demo' ? 'demo' : 'live'}`;
+
+if (store.mode === 'supabase' && !(await store.auth.user())) {
+  $('#login').hidden = false;
+  $('#login-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try { await store.auth.signIn(f.get('email'), f.get('password')); $('#login').hidden = true; start(); }
+    catch (err) { $('#login-error').textContent = err.message; }
+  });
+} else start();
+
+async function start() {
+  $('#app').hidden = false;
+  if (store.mode === 'supabase') $('#signout').hidden = false;
+  if (store.mode === 'demo') $('#reset-demo').hidden = false;
+  index = await loadIndex(store, { migrate: true });
+  library = (await store.listTeams()).sort(byName);
+  const q = new URLSearchParams(location.search);
+  majorId = index.majors.some(m => m.id === q.get('major')) ? q.get('major') : index.majors[0].id;
+  stageN = Number(q.get('stage')) || major().activeStage || 1;
+  store.subscribeDoc('majors', idx => { if (idx?.majors) { index = idx; renderTabs(); renderMajor(); } });
+  await openStage();
 }
 
-* { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden; }
-/* Stop mobile browsers from enlarging "small" text (Chrome's font boosting), which pulled text off the glass */
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body {
-  font-family: 'Jost', system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -webkit-tap-highlight-color: transparent;
-}
-img { -webkit-user-drag: none; user-select: none; }
+const major = () => index.majors.find(m => m.id === majorId) || index.majors[0];
+const docId = () => stageDocId(majorId, stageN);
 
-/* Same box as #scroller (inset: 0 = the layout viewport). 100vw/100vh would include the hidden URL bar on phones. */
-#glass { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; display: block; }
-
-/* The page scrolls inside this box so mobile browsers never zoom the layout out */
-#scroller {
-  position: fixed; inset: 0; overflow-x: auto; overflow-y: hidden; z-index: 1;
-  overscroll-behavior: none; -webkit-overflow-scrolling: touch;
-}
-#page { position: relative; --u: calc(var(--dp, 1) * 1px); }
-
-.no-gl #page { background: #000 url('../assets/bg.jpg') center / cover no-repeat; }
-.no-gl #page::before { content: ''; position: absolute; inset: 0; background: rgba(0,0,0,.5); }
-
-/* Dimming: 20% black multiplied over everything except the active frame and highlighted matches.
-   The WebGL layer dims the background/glass; these filters dim the DOM content to match. */
-#page { --dimb: 1; }
-.header, .frame:not(.front) .info, .frame:not(.front) .matchup, .frame:not(.front) .slot, .frame:not(.front) > .ghost {
-  filter: brightness(var(--dimb));
-}
-.frame .hl { filter: brightness(var(--hl, 1.15)); }
-
-/* ---------- Header ---------- */
-.header { position: absolute; z-index: 2; pointer-events: none; padding-top: calc(12 * var(--u)); }
-.header .l1, .header .l2 { font-family: 'Familjen Grotesk', sans-serif; font-weight: 500; white-space: nowrap; margin: 0; }
-.header .l1, .header .l2 { color: #f4ff3a; }               /* fallback; WebGL draws the vivid-light version */
-.gl-title .header .l1, .gl-title .header .l2 { color: transparent; }
-.header .l1 { font-size: calc(78 * var(--u)); line-height: 0.971; }
-.header .l2 { font-size: calc(112 * var(--u)); line-height: 0.7769; }
-.header .stage {
-  position: absolute; top: calc(204 * var(--u)); left: 0; margin: 0;
-  font-family: 'Red Hat Display', sans-serif; font-weight: 300;
-  font-size: calc(75 * var(--u)); line-height: 0.971; white-space: nowrap; opacity: 0.6;
+async function openStage() {
+  unsubscribe?.();
+  saved = normalizeStage(await store.loadDoc(docId()));
+  draft = clone(saved);
+  unsubscribe = store.subscribeDoc(docId(), raw => {
+    const s = normalizeStage(raw);
+    if (!isDirty()) { saved = s; draft = clone(s); renderStage(); toast('Updated from another session'); }
+    else { saved = s; toast('Someone else saved this stage — saving now will overwrite their changes'); }
+  });
+  history.replaceState(null, '', `?major=${encodeURIComponent(majorId)}&stage=${stageN}`);
+  renderTabs(); renderMajor(); renderLibrary(); renderStage();
 }
 
-/* ---------- Frames (glass panels) ---------- */
-.frame {
-  --u: calc(var(--k, 1) * 1px);
-  position: absolute;
-  border-radius: calc(32 * var(--u));
-  cursor: default;
+async function switchTo(m, n) {
+  if (isDirty() && !confirm('You have unsaved changes on this stage. Discard them?')) return;
+  majorId = m; stageN = n;
+  await openStage();
 }
-/* Frost, tint, stroke and glow are drawn by the WebGL layer. A frame that is scaled up (or returning)
-   also frosts the DOM content of the frames it overlaps, so it gets a backdrop-filter and its own crisp stroke. */
-.frame.lifted, .frame.front {
-  -webkit-backdrop-filter: blur(calc(var(--lift-blur, 8) * var(--u))) saturate(1.1);
-  backdrop-filter: blur(calc(var(--lift-blur, 8) * var(--u))) saturate(1.1);
-}
-.frame.lifted::after, .frame.front::after {
-  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  border: 1px solid rgba(255, 255, 255, 0.55);
-}
-.frame.lifted { z-index: 30; }
-.frame.front { z-index: 31; }
-.no-gl .frame {
-  background: rgba(184, 255, 197, 0.07); border: 1px solid rgba(255,255,255,.3);
-  -webkit-backdrop-filter: blur(calc(24 * var(--u))); backdrop-filter: blur(calc(24 * var(--u)));
-}
-.no-gl .frame.lit { box-shadow: 0 0 calc(21 * var(--u)) calc(4 * var(--u)) rgba(255,255,220,.55), 0 0 calc(220 * var(--u)) calc(79 * var(--u)) rgba(255,255,220,.12); }
 
-.contents {
-  position: absolute; left: calc(32 * var(--u)); top: 0; width: calc(192 * var(--u));
-  display: flex; flex-direction: column; gap: calc(16 * var(--u));
+async function saveIndex() {
+  try { await store.saveDoc('majors', index); }
+  catch (err) { toast(`Could not save: ${err.message}`); }
 }
-.info { height: calc(59 * var(--u)); display: flex; align-items: center; justify-content: space-between; white-space: nowrap; }
-.info .bo, .info .date { font-size: calc(14 * var(--u)); color: var(--muted); width: calc(52 * var(--u)); }
-.info .date { text-align: right; }
-/* Ghost labels: colour is computed in JS from the glass behind them (colour-dodge, as in Figma) */
-.ghost { font-family: 'Fredoka', sans-serif; font-weight: 500; color: var(--ghost, rgba(255,255,255,.3)); text-align: center; }
-.round-label { font-size: calc(48 * var(--u)); line-height: normal; }
 
-.matchup { display: flex; align-items: center; height: calc(64 * var(--u)); }
-.seed { width: calc(64 * var(--u)); height: calc(64 * var(--u)); flex: none; display: grid; place-items: center; }
-.seed img, .slot img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.seed.empty::before {
-  content: ''; width: 40%; height: 40%; border-radius: calc(12 * var(--u));
-  border: 1px dashed rgba(255,255,255,.14); background: rgba(255,255,255,.03);
+/* ------------------------------------------------------------------ tabs */
+function renderTabs() {
+  $('#major-tabs').innerHTML = index.majors.map(m =>
+    `<button class="tab ${m.id === majorId ? 'on' : ''}" data-major="${esc(m.id)}">${esc(m.name || 'Untitled major')}</button>`).join('') +
+    `<button class="tab add" id="add-major" title="Add a major">+ New major</button>`;
+  $('#stage-tabs').innerHTML = STAGES.map(n =>
+    `<button class="tab ${n === stageN ? 'on' : ''}" data-stage="${n}">Stage ${n}${major().activeStage === n ? ' <span class="live-dot" title="Shown on the public page"></span>' : ''}</button>`).join('');
+  $('#view-link').href = `singapore26.html?major=${encodeURIComponent(majorId)}&stage=${stageN}`;
 }
-.stats {
-  width: calc(64 * var(--u)); padding: 0 calc(8 * var(--u)); display: flex; justify-content: center; align-items: center;
-  font-size: calc(14 * var(--u)); white-space: nowrap; color: rgba(255,255,255,.6);
-}
-.stats .score.win { color: var(--win); }
-.stats .score.lose { color: var(--lose); }
-.stats .sep, .map-line .sep { padding: 0 calc(1 * var(--u)); }
-.stats.has-maps { position: relative; align-self: center; height: calc(20 * var(--u)); }
-.stats.has-maps > span { transition: opacity var(--fade, 500ms ease); }
-/* Open: the hover target fills the 64×64dp box between the logos and the series score fades out */
-.stats.maps-open { height: calc(64 * var(--u)); }
-.stats.maps-open > span { opacity: 0; }
+$('#major-tabs').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'add-major') {
+    if (isDirty() && !confirm('You have unsaved changes on this stage. Discard them?')) return;
+    const m = { id: newMajorId(), name: 'New Major', teams: [], activeStage: 1 };
+    index.majors.push(m); await saveIndex();
+    majorId = m.id; stageN = 1; await openStage();
+    $('#major-name').select();
+    return;
+  }
+  if (b.dataset.major && b.dataset.major !== majorId) switchTo(b.dataset.major, major().activeStage || 1);
+});
+$('#stage-tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-stage]');
+  if (b && Number(b.dataset.stage) !== stageN) switchTo(majorId, Number(b.dataset.stage));
+});
 
-/* Map scores fly out from the centre of the matchup and stack vertically, centred on it */
-.map-layer { position: absolute; inset: 0; pointer-events: none; }
-.map-line {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); opacity: 0;
-  display: flex; align-items: center; white-space: nowrap;
-  font-size: calc(14 * var(--u)); line-height: calc(20 * var(--u)); color: rgba(255,255,255,.6);
+/* ------------------------------------------------------------------ major settings */
+function renderMajor() {
+  const m = major();
+  if (document.activeElement !== $('#major-name')) $('#major-name').value = m.name || '';
+  $('#major-active').innerHTML = STAGES.map(n => `<option value="${n}" ${m.activeStage === n ? 'selected' : ''}>Stage ${n}</option>`).join('');
+  const n = (m.teams || []).length;
+  $('#major-count').textContent = `${n} / ${TEAMS_PER_MAJOR}`;
+  $('#major-count').classList.toggle('over', n > TEAMS_PER_MAJOR);
+  renderHeader();
 }
-.map-line .score.win { color: var(--win); }
-.map-line .score.lose { color: var(--lose); }
+let nameTimer;
+$('#major-name').addEventListener('input', e => {
+  major().name = e.target.value;
+  renderTabs(); renderHeader();
+  clearTimeout(nameTimer); nameTimer = setTimeout(saveIndex, 500);
+});
+$('#major-active').addEventListener('change', async e => {
+  major().activeStage = Number(e.target.value);
+  await saveIndex(); renderTabs(); toast(`The public page now shows Stage ${e.target.value}`);
+});
 
-.slot { position: absolute; left: calc(32 * var(--u)); width: calc(128 * var(--u)); height: calc(128 * var(--u)); }
-.vertical-label {
-  position: absolute; left: calc(208.5 * var(--u)); width: calc(192 * var(--u));
-  transform: translate(-50%, -50%) rotate(-90deg);
-  font-size: calc(32 * var(--u)); line-height: 0.7838;
+/* ------------------------------------------------------------------ state helpers */
+const isDirty = () => draft && JSON.stringify(saved) !== JSON.stringify(draft);
+function changed({ seeds = false, matches = true } = {}) {
+  if (seeds) { renderSeeds(); renderLibrary(); }
+  if (matches) renderRounds();
+  $('#savebar').hidden = !isDirty();
 }
-.count-label { position: absolute; left: 50%; transform: translate(-50%, -50%); white-space: nowrap; font-size: calc(48 * var(--u)); }
+function renderStage() { renderSeeds(); renderRounds(); renderHeader(); renderLibrary(); $('#savebar').hidden = !isDirty(); }
 
-[data-team] { cursor: pointer; }
+function assignSeed(seed, teamId) {
+  const teams = draft.teams.filter(t => t.seed !== seed);
+  const occupant = draft.teams.find(t => t.seed === seed);
+  if (teamId) {
+    const lib = library.find(t => t.id === teamId);
+    const existing = teams.find(t => t.id === teamId);
+    if (existing) {
+      if (occupant) teams.push({ ...occupant, seed: existing.seed });   // swap
+      existing.seed = seed;
+    } else if (lib) teams.push({ id: lib.id, name: lib.name, logo: lib.logo, seed });
+  }
+  draft.teams = teams.sort((a, b) => a.seed - b.seed);
+  // Seeding a team adds it to this major
+  if (teamId && !major().teams.includes(teamId)) { major().teams.push(teamId); saveIndex(); renderMajor(); }
+}
+const matchesSearch = (t, q) => !q || t.name.toLowerCase().includes(q.toLowerCase());
 
-/* ---------- Tooltip (Figma: Frame 1 > Sample Tooltip) ----------
-   The logo is the hovered logo itself (same size and spot); the glass bubble forms around it. */
-#tooltip {
-  position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none;
-  display: flex; align-items: center; gap: calc(5 * var(--u));
-  padding: calc(9 * var(--u)) calc(15 * var(--u));
-  border-radius: calc(32 * var(--u)); opacity: 0;
-  background: rgba(0, 0, 0, 0.17);                       /* rgba(39,39,39,.2) multiply */
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 0 calc(62.1 * var(--u)) calc(20 * var(--u)) rgba(255, 255, 255, 0.07);
-  -webkit-backdrop-filter: blur(calc(var(--tip-blur, 3.5) * var(--u)));
-  backdrop-filter: blur(calc(var(--tip-blur, 3.5) * var(--u)));
-  font-family: 'Inter', system-ui, sans-serif; color: #fff; white-space: nowrap;
+/* ------------------------------------------------------------------ teams library */
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); drop.classList.add('over'); } }));
+['dragleave', 'drop'].forEach(t => drop.addEventListener(t, () => drop.classList.remove('over')));
+drop.addEventListener('drop', e => { e.preventDefault(); uploadFiles([...e.dataTransfer.files]); });
+$('#file-input').addEventListener('change', e => { uploadFiles([...e.target.files]); e.target.value = ''; });
+
+async function uploadFiles(files) {
+  files = files.filter(f => f.type.startsWith('image/') || /\.(png|webp|jpe?g|svg|avif|gif)$/i.test(f.name));
+  if (!files.length) return;
+  toast(`Uploading ${files.length} logo${files.length > 1 ? 's' : ''}…`);
+  let seeded = 0;
+  for (const file of files) {
+    const name = nameFromFile(file.name);
+    try {
+      let team = library.find(t => t.name.toLowerCase() === name.toLowerCase());
+      team = team ? await store.updateTeam(team.id, { file }) : await store.addTeam(file, name);
+      library = [...library.filter(t => t.id !== team.id), team];
+      syncTeam(team);
+      if (!major().teams.includes(team.id)) major().teams.push(team.id);   // new uploads join the current major
+      const seed = seedFromFile(file.name);
+      if (seed) { assignSeed(seed, team.id); seeded++; }
+    } catch (err) { toast(`${file.name}: ${err.message}`); }
+  }
+  library.sort(byName);
+  await saveIndex();
+  renderMajor(); changed({ seeds: true });
+  toast(`Added ${files.length} team${files.length > 1 ? 's' : ''}${seeded ? `, seeded ${seeded}` : ''}`);
 }
-#tooltip.show { opacity: 1; }
-#tooltip.flip { flex-direction: row-reverse; }
-#tooltip img { display: block; object-fit: contain; flex: none; }
-.tt-info { min-width: calc(149 * var(--u)); display: flex; flex-direction: column; gap: calc(6 * var(--u)); padding: 0 calc(1 * var(--u)); }
-.tt-head { display: flex; justify-content: space-between; gap: calc(23 * var(--u)); padding: 0 calc(4 * var(--u)); font-weight: 700; font-size: calc(14 * var(--u)); }
-.tt-row { display: flex; justify-content: space-between; width: calc(132 * var(--u)); padding: calc(1 * var(--u)) calc(4 * var(--u)); font-size: calc(10 * var(--u)); }
-.tt-opps {
-  display: grid; grid-template-columns: repeat(3, max-content); justify-content: space-between; gap: calc(3 * var(--u)) calc(16 * var(--u));
-  padding: calc(3 * var(--u)) calc(4 * var(--u)); font-size: calc(10 * var(--u)); opacity: 0.5;
+function syncTeam(team) { for (const t of draft.teams) if (t.id === team.id) { t.name = team.name; t.logo = team.logo; } }
+
+function renderLibrary() {
+  if (!draft) return;
+  const inMajor = new Set(major().teams || []);
+  const seedOf = id => draft.teams.find(t => t.id === id)?.seed;
+  const list = library.filter(t => (showFilter === 'all' || inMajor.has(t.id)) && matchesSearch(t, search));
+  $('#library').innerHTML = list.length ? list.map(t => `
+    <div class="team-card ${inMajor.has(t.id) ? 'in' : ''}" draggable="true" data-id="${esc(t.id)}">
+      <label class="logo-btn" title="Replace logo"><img src="${esc(t.logo)}" alt=""><input type="file" accept="image/*" hidden data-replace="${esc(t.id)}"></label>
+      <input value="${esc(t.name)}" data-rename="${esc(t.id)}" aria-label="Team name">
+      <label class="pick" title="In this major"><input type="checkbox" data-member="${esc(t.id)}" ${inMajor.has(t.id) ? 'checked' : ''}><span></span></label>
+      <span class="seed-tag">${seedOf(t.id) ? `Stage ${stageN} · seed ${seedOf(t.id)}` : ''}</span>
+      <button class="x" data-delete="${esc(t.id)}" title="Delete from the library (every major)">×</button>
+    </div>`).join('')
+    : `<p class="empty-note">${search ? 'No teams match.' : showFilter === 'major' ? 'No teams in this major yet. Switch to “All teams” to pick them, or drop logos above.' : 'No teams yet.'}</p>`;
 }
-.tt-opps[hidden] { display: none; }
+$('#team-search').addEventListener('input', e => { search = e.target.value.trim(); renderLibrary(); });
+document.querySelectorAll('[data-show]').forEach(b => b.addEventListener('click', () => {
+  showFilter = b.dataset.show;
+  document.querySelectorAll('[data-show]').forEach(x => x.classList.toggle('on', x === b));
+  renderLibrary();
+}));
+$('#library').addEventListener('change', async e => {
+  const el = e.target;
+  if (el.dataset.member) {
+    const id = el.dataset.member, m = major();
+    if (el.checked) { if (!m.teams.includes(id)) m.teams.push(id); }
+    else m.teams = m.teams.filter(x => x !== id);
+    if (m.teams.length > TEAMS_PER_MAJOR) toast(`That's ${m.teams.length} teams — a major has ${TEAMS_PER_MAJOR}`);
+    await saveIndex(); renderMajor(); renderLibrary();
+    return;
+  }
+  const id = el.dataset.rename || el.dataset.replace;
+  if (!id) return;
+  try {
+    const patch = el.dataset.rename ? { name: el.value.trim() } : { file: el.files[0] };
+    if ('name' in patch && !patch.name) return renderLibrary();
+    const team = await store.updateTeam(id, patch);
+    library = library.map(t => t.id === id ? team : t);
+    syncTeam(team);
+    changed({ seeds: true });
+  } catch (err) { toast(err.message); }
+});
+$('#library').addEventListener('click', async e => {
+  const id = e.target.dataset.delete;
+  if (!id) return;
+  if (!confirm('Delete this team from the shared library? It stays in any stage it is already seeded in.')) return;
+  await store.deleteTeam(id);
+  library = library.filter(t => t.id !== id);
+  for (const m of index.majors) m.teams = (m.teams || []).filter(x => x !== id);
+  await saveIndex(); renderMajor(); renderLibrary(); renderSeeds();
+});
+$('#library').addEventListener('dragstart', e => {
+  const card = e.target.closest('.team-card');
+  if (card) e.dataTransfer.setData('text/team', card.dataset.id);
+});
+
+/* ------------------------------------------------------------------ seeding (searchable picker) */
+function renderSeeds() {
+  const rows = [];
+  for (let s = 1; s <= 16; s++) {
+    const t = draft.teams.find(x => x.seed === s);
+    rows.push(`<div class="seed-row" data-seed="${s}">
+      <span class="num">${s}</span>
+      <button class="seed-pick" data-pick="${s}">
+        ${t ? `<img class="logo" src="${esc(t.logo)}" alt=""><span>${esc(t.name)}</span>` : '<span class="muted">Choose a team…</span>'}
+      </button>
+    </div>`);
+  }
+  $('#seeds').innerHTML = rows.join('');
+}
+const picker = $('#picker'), pickerSearch = $('#picker-search'), pickerList = $('#picker-list');
+let pickSeed = null;
+function openPicker(btn) {
+  pickSeed = Number(btn.dataset.pick);
+  const r = btn.getBoundingClientRect();
+  picker.hidden = false;
+  picker.style.left = `${Math.min(r.left, innerWidth - picker.offsetWidth - 12)}px`;
+  picker.style.top = `${r.bottom + 6 + scrollY}px`;
+  pickerSearch.value = '';
+  renderPicker();
+  pickerSearch.focus();
+}
+function renderPicker() {
+  const q = pickerSearch.value.trim();
+  const inMajor = new Set(major().teams || []);
+  const pool = inMajor.size ? library.filter(t => inMajor.has(t.id)) : library;
+  const seedOf = id => draft.teams.find(t => t.id === id)?.seed;
+  const list = pool.filter(t => matchesSearch(t, q));
+  pickerList.innerHTML = `<button class="pick-item" data-choose="">— empty —</button>` + list.map(t =>
+    `<button class="pick-item" data-choose="${esc(t.id)}"><img src="${esc(t.logo)}" alt=""><span>${esc(t.name)}</span>${seedOf(t.id) ? `<em>seed ${seedOf(t.id)}</em>` : ''}</button>`).join('') +
+    (!list.length ? `<p class="empty-note">No match${inMajor.size ? ' in this major' : ''}.</p>` : '');
+}
+pickerSearch.addEventListener('input', renderPicker);
+pickerSearch.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { pickerList.querySelector('.pick-item:not([data-choose=""])')?.click(); }
+  if (e.key === 'Escape') picker.hidden = true;
+});
+pickerList.addEventListener('click', e => {
+  const b = e.target.closest('[data-choose]'); if (!b) return;
+  assignSeed(pickSeed, b.dataset.choose);
+  picker.hidden = true;
+  changed({ seeds: true });
+});
+$('#seeds').addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (b) openPicker(b); });
+document.addEventListener('pointerdown', e => { if (!picker.hidden && !picker.contains(e.target) && !e.target.closest('[data-pick]')) picker.hidden = true; });
+$('#seeds').addEventListener('dragover', e => {
+  const row = e.target.closest('.seed-row');
+  if (row && e.dataTransfer.types.includes('text/team')) { e.preventDefault(); document.querySelectorAll('.seed-row.over').forEach(r => r.classList.remove('over')); row.classList.add('over'); }
+});
+$('#seeds').addEventListener('dragleave', e => e.target.closest('.seed-row')?.classList.remove('over'));
+$('#seeds').addEventListener('drop', e => {
+  const row = e.target.closest('.seed-row');
+  const id = e.dataTransfer.getData('text/team');
+  if (!row || !id) return;
+  e.preventDefault();
+  assignSeed(Number(row.dataset.seed), id);
+  changed({ seeds: true });
+});
+
+/* ------------------------------------------------------------------ matches */
+function renderRounds() {
+  const focus = document.activeElement?.dataset?.fid;
+  const c = compute(draft);
+  const teamById = Object.fromEntries(draft.teams.map(t => [t.id, t]));
+  const html = [];
+  for (let round = 1; round <= 5; round++) {
+    const info = c.rounds[round - 1];
+    const status = !info ? `<span class="status">Waiting for round ${round - 1}</span>`
+      : info.complete ? '<span class="status done">Complete</span>' : '<span class="status">In progress</span>';
+    const frames = MATCH_FRAMES.filter(f => f.round === round).map(f => frameCard(f, c.frames[f.id], teamById, !!info));
+    html.push(`<div class="round"><h3>Round ${round} ${status}</h3><div class="frames">${frames.join('')}</div></div>`);
+  }
+  if (draft.teams.length < 16) html.unshift(`<p class="pending">Seed all 16 teams to start round 1 (${draft.teams.length}/16 seeded).</p>`);
+  $('#rounds').innerHTML = html.join('');
+  if (focus) document.querySelector(`[data-fid="${CSS.escape(focus)}"]`)?.focus();
+}
+
+function frameCard(f, data, teamById, live) {
+  const fs = draft.frames[f.id];
+  const head = `<div class="fhead">
+    <span class="label">${label(f.id)}</span>
+    <span class="seg" role="group" aria-label="Format">
+      <button data-bo="${f.id}" data-v="1" class="${fs.bestOf === 1 ? 'on' : ''}">Bo1</button>
+      <button data-bo="${f.id}" data-v="3" class="${fs.bestOf === 3 ? 'on' : ''}">Bo3</button>
+    </span>
+    <input type="date" value="${esc(fs.date)}" data-date="${f.id}" aria-label="Date for ${label(f.id)}">
+  </div>`;
+  if (!live || !data.matches.length || !data.matches[0].key)
+    return `<div class="fcard">${head}<p class="pending">Matchups appear when the previous round is finished.</p></div>`;
+
+  const groupTeams = data.matches.flatMap(m => [m.a, m.b]);
+  const ov = draft.overrides?.[f.id] || {};
+  const body = data.matches.map(m => {
+    const A = teamById[m.a], B = teamById[m.b];
+    const res = draft.results[m.key]?.maps || [], names = draft.results[m.key]?.names || [];
+    const cls = side => m.side === null ? '' : (m.side === side ? 'win' : 'lose');
+    const maps = [];
+    for (let i = 0; i < m.bestOf; i++) {
+      const mp = res[i] || [];
+      const r = readResult({ maps: [mp] }, 1);
+      const mc = side => r.side === null ? '' : (r.side === side ? 'win' : 'lose');
+      maps.push(`<div class="map">
+        <span class="mlabel">${m.bestOf > 1 ? `Map ${i + 1}` : 'Score'}</span>
+        <input class="mname" maxlength="4" value="${esc(names[i] ?? '')}" placeholder="Map" data-fid="${esc(m.key)}#${i}#n" data-kn="${esc(m.key)}" data-map="${i}" aria-label="Map ${i + 1} name (4 letters)" autocapitalize="none" spellcheck="false">
+        <input inputmode="numeric" type="number" min="0" max="99" value="${mp[0] ?? ''}" class="${mc(0)}" data-fid="${esc(m.key)}#${i}#0" data-k="${esc(m.key)}" data-map="${i}" data-side="0" aria-label="${esc(A?.name)} map ${i + 1}">
+        <span class="sep">:</span>
+        <input inputmode="numeric" type="number" min="0" max="99" value="${mp[1] ?? ''}" class="${mc(1)}" data-fid="${esc(m.key)}#${i}#1" data-k="${esc(m.key)}" data-map="${i}" data-side="1" aria-label="${esc(B?.name)} map ${i + 1}">
+        <span></span>
+      </div>`);
+    }
+    const series = m.started ? `${m.display[0]}${m.bestOf === 1 ? ':' : '-'}${m.display[1]}` : 'vs';
+    const opts = sel => groupTeams.map(id => `<option value="${esc(id)}" ${id === sel ? 'selected' : ''}>${esc(teamById[id]?.name)}</option>`).join('');
+    return `<div class="match">
+      <div class="teams">
+        <div class="side ${cls(0)}"><img class="logo" src="${esc(A?.logo)}" alt=""><span class="name">${esc(A?.name)}</span></div>
+        <span class="series">${series}</span>
+        <div class="side right ${cls(1)}"><img class="logo" src="${esc(B?.logo)}" alt=""><span class="name">${esc(B?.name)}</span></div>
+      </div>
+      <div class="maps">${maps.join('')}</div>
+      <button class="override-toggle" data-ovt="${f.id}#${m.index}">${ov[m.index] ? 'Teams set manually · edit' : 'Change teams'}</button>
+      <div class="override" hidden data-ov="${f.id}#${m.index}">
+        <select data-ovs="${f.id}#${m.index}#0">${opts(m.a)}</select>
+        <select data-ovs="${f.id}#${m.index}#1">${opts(m.b)}</select>
+        <button class="ghost" data-ovclear="${f.id}">Auto</button>
+      </div>
+    </div>`;
+  }).join('');
+  return `<div class="fcard">${head}${body}</div>`;
+}
+
+// Drop trailing maps with neither a score nor a name; drop the result if nothing is left
+function tidyResult(k) {
+  const r = draft.results[k];
+  if (!r) return;
+  r.maps ||= []; r.names ||= [];
+  const empty = i => (!r.maps[i] || r.maps[i].every(x => x === null)) && !r.names[i];
+  let n = Math.max(r.maps.length, r.names.length);
+  while (n > 0 && empty(n - 1)) n--;
+  r.maps = r.maps.slice(0, n).map(m => m || [null, null]);
+  r.names = r.names.slice(0, n).map(x => x || '');
+  if (!r.names.some(Boolean)) delete r.names;
+  if (!n) delete draft.results[k];
+}
+$('#rounds').addEventListener('change', e => {
+  const el = e.target;
+  if (el.dataset.k) {
+    const { k, map, side } = el.dataset;
+    const r = draft.results[k] ||= { maps: [] };
+    while (r.maps.length <= map) r.maps.push([null, null]);
+    const v = el.value === '' ? null : Math.max(0, Math.round(Number(el.value)));
+    r.maps[map][side] = Number.isFinite(v) ? v : null;
+    // tidy: drop trailing empty maps / empty results
+    tidyResult(k);
+    return changed();
+  }
+  if (el.dataset.kn) {
+    const k = el.dataset.kn, i = +el.dataset.map;
+    const r = draft.results[k] ||= { maps: [] };
+    r.names ||= [];
+    while (r.names.length <= i) r.names.push('');
+    r.names[i] = el.value.trim().slice(0, 4).toLowerCase();
+    el.value = r.names[i];
+    tidyResult(k);
+    return changed();
+  }
+  if (el.dataset.date) { draft.frames[el.dataset.date].date = el.value; return changed({ matches: false }); }
+  if (el.dataset.ovs) {
+    const [fid, idx, side] = el.dataset.ovs.split('#');
+    const c = compute(draft);
+    const pairs = c.frames[fid].matches.map(m => [m.a, m.b]);
+    const i = +idx, s = +side, X = el.value, old = pairs[i][s];
+    // Swap X out of whichever match currently has it
+    pairs.forEach((p, j) => { if (j !== i) p.forEach((t, q) => { if (t === X) p[q] = old; }); });
+    pairs[i][s] = X;
+    if (pairs[i][0] === pairs[i][1]) pairs[i][1 - s] = old;
+    draft.overrides ||= {};
+    draft.overrides[fid] = Object.fromEntries(pairs.map((p, j) => [j, p]));
+    return changed();
+  }
+});
+$('#rounds').addEventListener('input', e => {
+  if (e.target.dataset.kn) e.target.value = e.target.value.replace(/[^a-z0-9]/gi, '').slice(0, 4).toLowerCase();
+});
+$('#rounds').addEventListener('click', e => {
+  const el = e.target;
+  if (el.dataset.bo) {
+    draft.frames[el.dataset.bo].bestOf = Number(el.dataset.v);
+    return changed();
+  }
+  if (el.dataset.ovt) {
+    const box = document.querySelector(`[data-ov="${el.dataset.ovt}"]`);
+    box.hidden = !box.hidden;
+  }
+  if (el.dataset.ovclear) { delete draft.overrides[el.dataset.ovclear]; changed(); }
+});
+
+/* ------------------------------------------------------------------ header text */
+function renderHeader() {
+  if (!draft) return;
+  const auto = autoHeader(major(), stageN);
+  document.querySelectorAll('[data-header]').forEach(i => {
+    i.placeholder = auto[i.dataset.header] || '';
+    if (document.activeElement !== i) i.value = draft.header[i.dataset.header] || '';
+  });
+}
+document.querySelectorAll('[data-header]').forEach(i => i.addEventListener('input', () => {
+  draft.header[i.dataset.header] = i.value; changed({ matches: false });
+}));
+
+/* ------------------------------------------------------------------ save */
+$('#discard').addEventListener('click', () => { draft = clone(saved); renderStage(); });
+$('#save').addEventListener('click', async () => {
+  const d = diffForSave(saved, draft);
+  if (d.cleared.length || d.changedFrames.length) {
+    const names = Object.fromEntries(draft.teams.map(t => [t.id, t.name]));
+    const describe = k => {
+      const [fid, a, b] = k.split('|');
+      const bo = draft.frames[fid]?.bestOf || 1;
+      const r = readResult(draft.results[k], bo);
+      return `<li>${label(fid)}: ${esc(names[a] || a)} vs ${esc(names[b] || b)}${r.started ? ` (${r.display.join(bo === 1 ? ':' : '-')})` : ''}</li>`;
+    };
+    $('#confirm-body').innerHTML = `
+      ${d.changedFrames.length ? `<p>New matchups will be drawn in: <strong>${d.changedFrames.map(label).join(', ')}</strong>.</p>` : ''}
+      ${d.cleared.length ? `<p>These scores no longer match a fixture and will be cleared:</p><ul>${d.cleared.map(describe).join('')}</ul>` : ''}`;
+    const dlg = $('#confirm');
+    dlg.showModal();
+    const ok = await new Promise(r => dlg.addEventListener('close', () => r(dlg.returnValue === 'ok'), { once: true }));
+    if (!ok) return;
+  }
+  const btn = $('#save'); btn.disabled = true;
+  try {
+    draft = pruneOrphans(draft);
+    await store.saveDoc(docId(), draft);
+    saved = clone(draft);
+    renderStage();
+    toast(`Saved ${major().name} · Stage ${stageN}`);
+  } catch (err) { toast(`Save failed: ${err.message}`); }
+  finally { btn.disabled = false; }
+});
+
+/* ------------------------------------------------------------------ data tools */
+$('#export').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' }));
+  a.download = `${majorId}-stage-${stageN}.json`; a.click();
+});
+$('#import').addEventListener('change', async e => {
+  try {
+    draft = normalizeStage(JSON.parse(await e.target.files[0].text()));
+    renderStage(); toast('Imported — review and save');
+  } catch { toast('That file is not a valid bracket export'); }
+  e.target.value = '';
+});
+$('#reset-results').addEventListener('click', () => {
+  if (!confirm(`Clear every score and manual matchup in Stage ${stageN}? Teams and seeds stay.`)) return;
+  draft.results = {}; draft.overrides = {}; changed();
+});
+$('#reset-demo').addEventListener('click', () => {
+  if (!confirm('Reset the demo to its sample data?')) return;
+  store.resetDemo(); location.href = 'admin.html';
+});
+$('#signout').addEventListener('click', async () => { await store.auth.signOut(); location.reload(); });
+addEventListener('beforeunload', e => { if (isDirty()) e.preventDefault(); });
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
