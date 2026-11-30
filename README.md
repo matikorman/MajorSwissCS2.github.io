@@ -19,14 +19,6 @@ Use `serve.py` rather than `python3 -m http.server`, which lets the browser keep
 
 With no Supabase keys the site runs in **demo mode**. It loads 16 sample teams with rounds 1–2 already played, and stores everything in your browser's localStorage. Edits you save in the admin page appear immediately in any open bracket tab in the same browser.
 
-## Go live with Supabase (about 10 minutes)
-
-1. Create a free project at supabase.com.
-2. Open **SQL Editor**, paste in `supabase/schema.sql` and run it. This creates the `stages` and `teams` tables, row-level security (anyone can read, only signed-in users can write), realtime updates, and a public `logos` storage bucket.
-3. Go to **Authentication → Users → Add user** and create your admin login (email and password). Then go to **Authentication → Providers → Email** and turn off "Allow new users to sign up", so nobody else can create an account.
-4. Copy the **Project URL** and **anon public key** from **Project Settings → API** into `js/config.js`.
-5. Deploy the folder to any static host (Netlify drop, Vercel, Cloudflare Pages, GitHub Pages).
-
 ## Majors and stages
 
 The admin page has two rows of tabs:
