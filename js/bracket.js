@@ -4,7 +4,7 @@ import { createStore, normalizeStage } from './store.js';
 import { loadIndex, stageDocId, headerFor, DEFAULT_MAJOR } from './majors.js';
 import { createGlass } from './glass.js';
 
-import { LAYOUT, MOTION, TOOLTIP, GLASS, LABELS } from './settings.js';
+import { LAYOUT, MOTION, TOOLTIP, GLASS, LABELS, MOBILE } from './settings.js';
 
 /* ---------------------------------------------------------------- constants (all tunables live in settings.js) */
 const DESIGN_H = LAYOUT.designHeight;
@@ -33,13 +33,52 @@ page.style.setProperty('--lift-blur', GLASS.liftBlur);
 page.style.setProperty('--hl', TOOLTIP.highlight);
 tip.style.setProperty('--tip-blur', TOOLTIP.blur);
 
-let glass = null, bgSampler = null;
-try { glass = createGlass(canvas, new URL('../assets/bg.jpg', import.meta.url).href); } catch (e) { console.warn(e); }
-if (!glass) {
-  document.documentElement.classList.add('no-gl'); canvas.remove();
-  const img = new Image(); img.onload = () => { bgSampler = makeSampler(img); updateGhosts(); };
-  img.src = new URL('../assets/bg.jpg', import.meta.url).href;
+// Full WebGL glass on desktops; the cheaper CSS glass on phones/tablets (or when WebGL is unavailable).
+const BG_URL = new URL('../assets/bg.jpg', import.meta.url).href;
+const IS_MOBILE = navigator.userAgentData?.mobile ?? (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+  (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));   // iPadOS reports as a Mac
+const glassParam = new URLSearchParams(location.search).get('glass');
+const CHEAP = glassParam ? glassParam === 'cheap' : MOBILE.mode === 'cheap' || (MOBILE.mode === 'auto' && IS_MOBILE);
+let glass = null, bgSampler = null, frostSrc = null, dimEl = null;
+if (!CHEAP) try { glass = createGlass(canvas, BG_URL); } catch (e) { console.warn(e); }
+const CSS_GLASS = !glass;
+if (CSS_GLASS) {
+  const root = document.documentElement;
+  root.classList.add('css-glass');
+  if (MOBILE.liftBlur) root.classList.add('lift-blur');
+  canvas.remove();
+  page.style.setProperty('--bg-img', `url("${BG_URL}")`);
+  page.style.setProperty('--tint', MOBILE.tint);
+  page.style.setProperty('--stroke', MOBILE.stroke);
+  page.style.setProperty('--title-color', MOBILE.titleColor);
+  dimEl = document.createElement('div'); dimEl.id = 'dim'; page.appendChild(dimEl);
+  const img = new Image();
+  img.onload = () => { bgSampler = makeSampler(img); frostSrc = img; buildFrost(); updateGhosts(); };
+  img.src = BG_URL;
 } else glass.onReady = img => { bgSampler = makeSampler(img); updateGhosts(); requestRender(); };
+
+// Cheap frost: the background, cover-fitted to the page, shrunk so one pixel ≈ half the blur radius
+// (the browser's smooth upscaling does the blurring), with brightness/saturation baked in.
+function buildFrost() {
+  if (!frostSrc || !L.pageW) return;
+  const step = Math.max(1, MOBILE.frost * L.dp / 2);
+  const w = Math.max(8, Math.round(L.pageW / step)), h = Math.max(8, Math.round(L.pageH / step));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  const s = Math.max(w / frostSrc.naturalWidth, h / frostSrc.naturalHeight);
+  const dw = frostSrc.naturalWidth * s, dh = frostSrc.naturalHeight * s;
+  x.drawImage(frostSrc, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  const d = x.getImageData(0, 0, w, h), px = d.data, br = MOBILE.brightness, sat = MOBILE.saturation;
+  for (let i = 0; i < px.length; i += 4) {
+    const l = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+    for (let k = 0; k < 3; k++) px[i + k] = Math.min(255, (l + (px[i + k] - l) * sat) * br);
+  }
+  x.putImageData(d, 0, 0);
+  page.style.setProperty('--frost-img', `url(${c.toDataURL('image/png')})`);
+  page.style.setProperty('--pw', `${L.pageW}px`);
+  page.style.setProperty('--ph', `${L.pageH}px`);
+}
 
 /* ---------------------------------------------------------------- tweens */
 class Tween {
@@ -108,9 +147,10 @@ function matchFrameHTML(f, data) {
       sep = m.bestOf === 1 ? ':' : '-';
       if (m.side !== null) { lc = m.side === 0 ? 'win' : 'lose'; rc = m.side === 1 ? 'win' : 'lose'; }
     }
-    const maps = m.bestOf > 1 && m.maps?.length ? ` has-maps" data-row="${i}" data-maps="${esc(JSON.stringify(m.maps))}` : '';
+    const lineup = m.bestOf > 1 ? (m.lineup || []).map(x => [x.name, x.m]) : [];
+    const maps = lineup.length ? ` has-maps" data-row="${i}" data-maps="${esc(JSON.stringify(lineup))}` : '';
     rows.push(`<div class="matchup">${logoHTML(m.a, 'seed')}
-      <div class="stats${maps}"><span class="score ${lc}">${l}</span><span class="sep">${sep}</span><span class="score ${rc}">${r}</span></div>
+      <div class="stats${maps}">${maps ? '<i class="hitbox" aria-hidden="true"></i>' : ''}<span class="score ${lc}">${l}</span><span class="sep">${sep}</span><span class="score ${rc}">${r}</span></div>
       ${logoHTML(m.b, 'seed')}</div>`);
   }
   return `<div class="contents">
@@ -158,6 +198,7 @@ function layout() {
   header.style.top = `${45 * L.dp}px`;
   for (const f of FRAMES) f.x = L.margin + f.col * (FRAME_W + L.gap);
   for (const f of FRAMES) mot[f.id].css = '';   // force re-apply
+  buildFrost();
   apply(performance.now());
   updateGhosts();
   buildTitle();
@@ -199,13 +240,16 @@ function geom(f, now) {
 function apply(now) {
   for (const f of FRAMES) {
     const g = geom(f, now), m = mot[f.id];
-    const css = `left:${(g.cx - g.w / 2).toFixed(2)}px;top:${(g.cy - g.h / 2).toFixed(2)}px;width:${g.w.toFixed(2)}px;height:${g.h.toFixed(2)}px;--k:${g.k.toFixed(5)}`;
+    const left = g.cx - g.w / 2, top = g.cy - g.h / 2;
+    let css = `left:${left.toFixed(2)}px;top:${top.toFixed(2)}px;width:${g.w.toFixed(2)}px;height:${g.h.toFixed(2)}px;--k:${g.k.toFixed(5)}`;
+    if (CSS_GLASS) css += `;--bx:${(-left).toFixed(2)}px;--by:${(-top).toFixed(2)}px${m.glow || ''}`;
     if (css !== m.css) { els[f.id].style.cssText = css; m.css = css; }
     const lifted = f.id === active || g.s > 1.0005;
     els[f.id].classList.toggle('lifted', lifted && f.id !== active);
     els[f.id].classList.toggle('front', f.id === active);
   }
-  page.style.setProperty('--dimb', (1 - dim.value(now)).toFixed(4));
+  if (CSS_GLASS) dimEl.style.opacity = (dim.value(now) / DIM_MAX * MOBILE.dim).toFixed(4);
+  else page.style.setProperty('--dimb', (1 - dim.value(now)).toFixed(4));
 }
 
 /* ---------------------------------------------------------------- motion */
@@ -391,6 +435,7 @@ function makeSampler(img) {
 }
 function updateGhosts() {
   if (!bgSampler) return;
+  updateGlowColors();
   const S = bgSampler, sx = scroller.scrollLeft, sy = scroller.scrollTop;
   const scale = Math.max(L.pageW / S.iw, L.pageH / S.ih);
   const ox = (L.pageW - S.iw * scale) / 2, oy = (L.pageH - S.ih * scale) / 2;
@@ -409,6 +454,31 @@ function updateGhosts() {
   }
 }
 
+// CSS neon (cheap glass): tint each lit frame's glow with the background behind it, brightened like Vivid Light.
+function updateGlowColors() {
+  if (!CSS_GLASS || !bgSampler || !L.pageW) return;
+  const S = bgSampler;
+  const scale = Math.max(L.pageW / S.iw, L.pageH / S.ih);
+  const ox = (L.pageW - S.iw * scale) / 2, oy = (L.pageH - S.ih * scale) / 2;
+  const a = Math.max(0, Math.min(2, MOBILE.glowStrength));
+  for (const f of FRAMES) {
+    const m = mot[f.id];
+    if (!MOBILE.glow || !lit.has(f.id)) { if (m.glow) { m.glow = ''; m.css = ''; } continue; }
+    const px = (f.x + FRAME_W / 2) * L.dp, py = (f.y + f.h / 2) * L.dp;
+    const u = (px - ox) / (S.iw * scale) * S.w, v = (py - oy) / (S.ih * scale) * S.h;
+    let R = 0, G = 0, B = 0, n = 0;
+    for (let j = -6; j <= 6; j += 2) for (let i = -6; i <= 6; i += 2) {
+      const xi = Math.min(S.w - 1, Math.max(0, Math.round(u + i))), yi = Math.min(S.h - 1, Math.max(0, Math.round(v + j)));
+      const o = (yi * S.w + xi) * 4; R += S.data[o]; G += S.data[o + 1]; B += S.data[o + 2]; n++;
+    }
+    const c = [R / n, G / n, B / n].map(x => Math.min(255, Math.round(x * 7 + 25)));
+    const rgba = al => `rgba(${c.join(',')},${(al * a).toFixed(3)})`;
+    m.glow = `;--glow:${rgba(0.9)};--glow-soft:${rgba(0.3)};--glow-faint:${rgba(0.14)}`;
+    m.css = '';
+  }
+  apply(performance.now());
+}
+
 /* ---------------------------------------------------------------- input */
 const frameOf = el => el?.closest?.('.frame')?.dataset.frame || null;
 const canHover = matchMedia('(hover: hover) and (pointer: fine)');
@@ -422,29 +492,33 @@ const EASE_CSS = (() => {
   const pts = Array.from({ length: 41 }, (_, i) => ease(i / 40).toFixed(4)).join(', ');
   return CSS.supports('transition-timing-function', `linear(${pts})`) ? `linear(${pts})` : 'cubic-bezier(0.05, 0.7, 0.1, 1)';
 })();
-const LINE_H = 20;   // dp between stacked map scores (3 maps fit the 64dp matchup)
+const LINE_H = 20;   // dp between stacked map rows (3 maps fit the 64dp matchup)
 
+// Each row: map name (left-aligned) | score (centred); the two columns are centred in the 80×80dp score box.
 function openMaps(stats) {
   if (mapsOpen?.stats === stats) return;
   closeMaps();
-  const maps = JSON.parse(stats.dataset.maps || '[]');
-  if (!maps.length) return;
+  const lineup = JSON.parse(stats.dataset.maps || '[]');   // [[name, [l, r] | null], …]
+  if (!lineup.length) return;
   const layer = document.createElement('div');
   layer.className = 'map-layer';
   const tr = `transform ${DURATION}ms ${EASE_CSS}, opacity ${DURATION}ms ${EASE_CSS}`;
-  const lines = maps.map((m, j) => {
-    const side = mapSide(m);
+  const hasNames = lineup.some(([n]) => n);
+  const lines = lineup.map(([name, m], j) => {
+    const side = m ? mapSide(m) : null;
     const el = document.createElement('div');
-    el.className = 'map-line';
-    el.innerHTML = `<span class="score ${side === null ? '' : side === 0 ? 'win' : 'lose'}">${m[0]}</span><span class="sep">:</span>` +
-      `<span class="score ${side === null ? '' : side === 1 ? 'win' : 'lose'}">${m[1]}</span>`;
+    el.className = `map-line${hasNames ? '' : ' no-names'}`;
+    const score = m
+      ? `<span class="score ${side === null ? '' : side === 0 ? 'win' : 'lose'}">${m[0]}</span><span class="sep">:</span><span class="score ${side === null ? '' : side === 1 ? 'win' : 'lose'}">${m[1]}</span>`
+      : `<span class="sep tbd">–</span>`;
+    el.innerHTML = `${hasNames ? `<span class="map-name">${esc(name)}</span>` : ''}<span class="map-score">${score}</span>`;
     el.style.transition = tr;
     layer.appendChild(el);
-    return { el, to: (j - (maps.length - 1) / 2) * LINE_H };   // dp offset from the matchup's centre
+    return { el, to: (j - (lineup.length - 1) / 2) * LINE_H };   // dp offset from the matchup's centre
   });
   stats.style.setProperty('--fade', `${DURATION}ms ${EASE_CSS}`);
   stats.appendChild(layer);
-  stats.classList.add('maps-open');      // grows the hover target to 64×64dp and fades the series score
+  stats.classList.add('maps-open');      // 80×80dp hover target + highlight, series score fades out
   layer.getBoundingClientRect();         // commit the start positions (all at the centre) before animating
   for (const l of lines) { l.el.style.transform = `translate(-50%, calc(-50% + ${l.to} * var(--u)))`; l.el.style.opacity = '1'; }
   mapsOpen = { stats, layer, lines };
