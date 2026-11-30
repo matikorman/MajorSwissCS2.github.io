@@ -347,7 +347,7 @@ function placeTip() {
   const padX = 15 * k + 1;   // + 1px border
   const w = tip.offsetWidth, h = tip.offsetHeight;
   let x = r.left - padX;
-  if (x + w > innerWidth - 8 && r.right + padX - w >= 8) { tip.classList.add('flip'); x = r.right + padX - w; }
+  if (x + w > document.documentElement.clientWidth - 8 && r.right + padX - w >= 8) { tip.classList.add('flip'); x = r.right + padX - w; }
   const y = r.top - (h - r.height) / 2;
   tip.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
 }
@@ -486,6 +486,8 @@ page.addEventListener('click', e => {
 
 scroller.addEventListener('scroll', () => { requestRender(); }, { passive: true });
 addEventListener('resize', layout);
+// Phones: the URL bar showing/hiding and rotation change the visible size without always firing window resize
+window.visualViewport?.addEventListener('resize', () => { if (Math.abs(scroller.clientHeight / DESIGN_H - L.dp) > 1e-4) layout(); else requestRender(); });
 portraitPhone.addEventListener?.('change', layout);
 
 /* ---------------------------------------------------------------- boot */
