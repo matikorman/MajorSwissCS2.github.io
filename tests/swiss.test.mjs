@@ -32,6 +32,14 @@ assert.deepEqual(readResult({ maps: [[13, 10]] }, 1).side, 0);
 assert.deepEqual(readResult({ maps: [[13, 13]] }, 1).side, null);
 assert.deepEqual(readResult({ maps: [[13, 10], [7, 13], [16, 14]] }, 3).display, [2, 1]);
 assert.deepEqual(readResult({ maps: [[13, 10]] }, 3).side, null);
+// Preliminary scorelines under 13 rounds stay undecided
+assert.equal(readResult({ maps: [[10, 5]] }, 1).side, null);
+assert.equal(readResult({ maps: [[10, 5]] }, 1).started, true);
+assert.equal(readResult({ maps: [[12, 3]] }, 1).side, null);
+assert.equal(readResult({ maps: [[16, 14]] }, 1).side, 0);
+assert.deepEqual(readResult({ maps: [[13, 7], [5, 2]] }, 3).display, [1, 0]);
+assert.equal(readResult({ maps: [[13, 7], [5, 2]] }, 3).maps.length, 2);
+assert.equal(readResult({ maps: [[13, 7], [13, 2]] }, 3).side, 0);
 assert.equal(defaultBestOf('0-0'), 1); assert.equal(defaultBestOf('1-1'), 1);
 assert.equal(defaultBestOf('2-0'), 3); assert.equal(defaultBestOf('2-2'), 3); assert.equal(defaultBestOf('1-2'), 3);
 
@@ -104,6 +112,16 @@ for (let run = 0; run < 3000; run++) {
   assert.ok(d.cleared.length > 0 && d.changedFrames.includes('1-0'));
   const pruned = pruneOrphans(edited);
   assert.equal(compute(pruned).orphans.length, 0);
+}
+
+// Seed snapshots: a team's seed in a frame is its rank when that round was drawn
+{
+  let s = makeState();
+  for (let i = 0; i < 6; i++) s = playOpen(s).state;
+  const c = compute(s);
+  for (let k = 1; k <= 16; k++) assert.equal(c.seeds['0-0'][`t${k}`].seed, k, 'round 1 seed = initial seed');
+  for (const id of ['1-0', '0-1']) assert.deepEqual(Object.values(c.seeds[id]).map(x => x.seed).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
+  for (const id of ['0-3', '1-3', '2-3', '3-0', '3-1', '3-2']) assert.ok(c.seeds[id], id);
 }
 
 // Automation helper
