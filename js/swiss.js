@@ -62,23 +62,30 @@ export function seedFromFile(fileName) {
   return n >= 1 && n <= 16 ? n : null;
 }
 
-/** Interpret a result for a given format. side: 0 = left won, 1 = right won, null = undecided. */
+// A map only has a winner once a team reaches this many rounds (MR12; overtime finishes go higher, e.g. 16:14).
+// Anything below, such as a live 10:5, is shown but stays undecided.
+export const ROUNDS_TO_WIN = 13;
+export const mapSide = m => (Math.max(m[0], m[1]) >= ROUNDS_TO_WIN && m[0] !== m[1]) ? (m[0] > m[1] ? 0 : 1) : null;
+
+/**
+ * Interpret a result for a given format. side: 0 = left won, 1 = right won, null = undecided.
+ * maps: every map entered (decided or in progress), in order; display: the round score (Bo1) or series score (Bo3).
+ */
 export function readResult(result, bestOf) {
   const maps = (result?.maps || []).filter(m => Array.isArray(m) && isNum(m[0]) && isNum(m[1]));
   if (bestOf === 1) {
     const m = maps[0];
     if (!m) return { started: false, side: null, display: null, maps: [] };
-    const side = m[0] === m[1] ? null : (m[0] > m[1] ? 0 : 1);
-    return { started: true, side, display: [m[0], m[1]], maps: [m] };
+    return { started: true, side: mapSide(m), display: [m[0], m[1]], maps: [m] };
   }
   const need = Math.ceil(bestOf / 2);
   const series = [0, 0];
   const used = [];
   for (const m of maps) {
-    if (series[0] >= need || series[1] >= need) break;
-    if (m[0] === m[1]) continue;
-    series[m[0] > m[1] ? 0 : 1]++;
+    if (series[0] >= need || series[1] >= need || used.length >= bestOf) break;
     used.push(m);
+    const s = mapSide(m);
+    if (s !== null) series[s]++;
   }
   const side = series[0] >= need ? 0 : series[1] >= need ? 1 : null;
   return { started: used.length > 0, side, display: series, maps: used };
@@ -136,7 +143,14 @@ export function compute(state) {
   const played = (a, b) => rec[a]?.opp.includes(b);
   const buchholz = id => rec[id].opp.reduce((s, o) => s + (rec[o].w - rec[o].l), 0);
 
-  const out = { frames: {}, records: rec, buchholz: {}, rounds: [], usedKeys: new Set(), complete: false };
+  const out = { frames: {}, records: rec, buchholz: {}, rounds: [], usedKeys: new Set(), complete: false, seeds: {} };
+  // Snapshot of each team as it entered a frame: seed within that group, record, Buchholz and opponents then.
+  const snapshot = (frameId, ranked) => {
+    out.seeds[frameId] = Object.fromEntries(ranked.map((id, i) => [id, {
+      seed: i + 1, w: rec[id].w, l: rec[id].l, buchholz: buchholz(id),
+      opps: rec[id].opp.map(o => ({ id: o, w: rec[o].w, l: rec[o].l })),
+    }]));
+  };
   const frameSettings = id => ({ bestOf: defaultBestOf(id), date: '', ...(state.frames?.[id] || {}) });
   for (const f of FRAMES) {
     out.frames[f.id] = { ...f, matches: [], teams: [] };
@@ -167,6 +181,7 @@ export function compute(state) {
   let pending = null;
   if (teams.length === 16) {
     pending = [{ id: '0-0', pairs: Array.from({ length: 8 }, (_, i) => [teams[i].id, teams[i + 8].id]) }];
+    snapshot('0-0', teams.map(t => t.id));
   } else {
     // Partial setup: show whatever seeds exist in round 1 so the page still renders.
     const at = s => teams.find(t => t.seed === s)?.id || null;
@@ -205,6 +220,7 @@ export function compute(state) {
         const pairs = next === 2
           ? ranked.slice(0, ranked.length / 2).map((a, i) => [a, ranked[ranked.length - 1 - i]])
           : pairGroup(ranked, played);
+        snapshot(id, ranked);
         return { id, pairs };
       });
   }
@@ -215,7 +231,12 @@ export function compute(state) {
     if (r.w >= WIN_TARGET) out.frames[`${WIN_TARGET}-${r.l}`]?.teams.push(t.id);
     else if (r.l >= WIN_TARGET) out.frames[`${r.w}-${WIN_TARGET}`]?.teams.push(t.id);
   }
-  for (const f of FRAMES) if (f.kind !== 'match') out.frames[f.id].teams.sort((a, b) => seedOf(a) - seedOf(b));
+  for (const f of FRAMES) if (f.kind !== 'match') {
+    out.frames[f.id].teams.sort((a, b) => seedOf(a) - seedOf(b));
+    // Final standing inside an Advanced / Eliminated frame
+    if (out.frames[f.id].teams.length)
+      snapshot(f.id, [...out.frames[f.id].teams].sort((a, b) => (buchholz(b) - buchholz(a)) || (seedOf(a) - seedOf(b))));
+  }
   for (const t of teams) out.buchholz[t.id] = buchholz(t.id);
 
   out.orphans = Object.keys(state.results || {}).filter(k => !out.usedKeys.has(k));
