@@ -1,5 +1,5 @@
 // Public bracket page: renders the Swiss stage, drives hover/tap motion and the glass shader.
-import { FRAMES, compute } from './swiss.js';
+import { FRAMES, compute, mapSide } from './swiss.js';
 import { createStore } from './store.js';
 import { createGlass } from './glass.js';
 
@@ -29,6 +29,7 @@ const page = $('page'), header = $('header'), tip = $('tooltip'), scroller = $('
 const tipImg = tip.querySelector('img');
 tip.style.transition = `opacity ${TOOLTIP.fade}ms linear`;
 page.style.setProperty('--lift-blur', GLASS.liftBlur);
+page.style.setProperty('--hl', TOOLTIP.highlight);
 tip.style.setProperty('--tip-blur', TOOLTIP.blur);
 
 let glass = null, bgSampler = null;
@@ -86,6 +87,7 @@ function render() {
     els[f.id].classList.toggle('lit', lit.has(f.id));
   }
   if (tipTarget && !document.contains(tipTarget)) hideTip();
+  mapsOpen = null;
 }
 
 const logoHTML = (teamId, cls, style = '') => {
@@ -104,8 +106,9 @@ function matchFrameHTML(f, data) {
       sep = m.bestOf === 1 ? ':' : '-';
       if (m.side !== null) { lc = m.side === 0 ? 'win' : 'lose'; rc = m.side === 1 ? 'win' : 'lose'; }
     }
+    const maps = m.bestOf > 1 && m.maps?.length ? ` has-maps" data-row="${i}" data-maps="${esc(JSON.stringify(m.maps))}` : '';
     rows.push(`<div class="matchup">${logoHTML(m.a, 'seed')}
-      <div class="stats"><span class="score ${lc}">${l}</span><span class="sep">${sep}</span><span class="score ${rc}">${r}</span></div>
+      <div class="stats${maps}"><span class="score ${lc}">${l}</span><span class="sep">${sep}</span><span class="score ${rc}">${r}</span></div>
       ${logoHTML(m.b, 'seed')}</div>`);
   }
   return `<div class="contents">
@@ -245,6 +248,7 @@ function setActive(id) {
   }
   dim.set(A ? DIM_MAX : 0, now);
   if (!A) hideTip();
+  if (mapsOpen && mapsOpen.frameEl.dataset.frame !== id) closeMaps();
   run();
 }
 // Shift needed to bring [lo, hi] inside [min, max] (centred if it can't fit)
@@ -280,12 +284,20 @@ function showTip(el) {
   fillTip(t);
   placeTip();
   tip.classList.add('show');
-  el.style.opacity = '0';   // the bubble's copy replaces it (opacity keeps the hover; visibility would drop it)
+  // The bubble's copy replaces the logo underneath (opacity keeps the hover; visibility would drop it)
+  el.style.transition = `opacity ${TOOLTIP.logoFade}ms linear ${TOOLTIP.logoFadeDelay}ms`;
+  el.style.opacity = '0';
   highlightTeam(t.id);
 }
 
 // Record, seed within the current record group, Buchholz (difficulty) score and each opponent's contribution.
-function teamStats(id) {
+// Stats as of the round the hovered logo belongs to (seed, record, difficulty and opponents at that draw).
+function teamStats(id, frameId) {
+  const snap = bracket.seeds?.[frameId]?.[id];
+  if (snap) return {
+    record: `${snap.w}-${snap.l}`, seed: snap.seed, buchholz: snap.buchholz,
+    opponents: snap.opps.map(o => ({ name: teamById[o.id]?.name || '?', record: `${o.w}-${o.l}`, mod: o.w - o.l })),
+  };
   const rec = bracket.records[id] || { w: 0, l: 0, opp: [] };
   const group = Object.keys(bracket.records).filter(o => bracket.records[o].w === rec.w && bracket.records[o].l === rec.l)
     .sort((a, b) => (bracket.buchholz[b] - bracket.buchholz[a]) || (teamById[a].seed - teamById[b].seed));
@@ -299,7 +311,7 @@ function teamStats(id) {
 const signed = n => (n > 0 ? `+${n}` : n === 0 ? '+0' : `−${-n}`);
 const minus = n => (n < 0 ? `−${-n}` : `${n}`);
 function fillTip(t) {
-  const st = teamStats(t.id);
+  const st = teamStats(t.id, tipTarget?.closest('.frame')?.dataset.frame);
   tip.querySelector('.tt-name').textContent = t.name;
   tip.querySelector('.tt-rec').textContent = st.record;
   tip.querySelector('.tt-seed').textContent = `#${st.seed} Seed`;
@@ -319,7 +331,7 @@ function highlightTeam(teamId) {
 }
 function hideTip() {
   clearTimeout(tipTimer);
-  if (tipTarget) tipTarget.style.opacity = '';
+  if (tipTarget) { tipTarget.style.transition = ''; tipTarget.style.opacity = ''; }
   tipTarget = null;
   tip.classList.remove('show');
   if (highlighted.length) highlightTeam(null);
@@ -361,7 +373,7 @@ function draw(now = performance.now()) {
   if (active) { const g = geom(FRAMES.find(f => f.id === active), now); exempt.push({ cx: g.cx - sx, cy: g.cy - sy, hw: g.w / 2, hh: g.h / 2, r: 32 * g.k }); }
   for (const e of highlighted) {
     const r = e.getBoundingClientRect(), pad = 6 * L.dp;
-    exempt.push({ cx: r.left + r.width / 2, cy: r.top + r.height / 2, hw: r.width / 2 + pad, hh: r.height / 2 + pad, r: 16 * L.dp });
+    exempt.push({ cx: r.left + r.width / 2, cy: r.top + r.height / 2, hw: r.width / 2 + pad, hh: r.height / 2 + pad, r: 16 * L.dp, gain: TOOLTIP.highlight });
   }
   glass.render({ panels, exempt, scrollX: sx, scrollY: sy, pageW: L.pageW, pageH: L.pageH, dim: dim.value(now) });
 }
@@ -399,10 +411,59 @@ const frameOf = el => el?.closest?.('.frame')?.dataset.frame || null;
 const canHover = matchMedia('(hover: hover) and (pointer: fine)');
 const isHover = e => e.pointerType === 'mouse' && canHover.matches;
 
+/* ---------------------------------------------------------------- map scores on hover
+   Hovering a Bo3 series score crossfades it into the individual map scores, stacked vertically and
+   centred in the frame. They fly out from the series score with the same easing/timing as the scaling. */
+let mapsOpen = null;   // { stats, layer, lines: [{ el, from }] }
+const EASE_CSS = (() => {
+  const pts = Array.from({ length: 41 }, (_, i) => ease(i / 40).toFixed(4)).join(', ');
+  return CSS.supports('transition-timing-function', `linear(${pts})`) ? `linear(${pts})` : 'cubic-bezier(0.05, 0.7, 0.1, 1)';
+})();
+const ROW_Y = row => 59 + 16 + row * 80 + 32;   // dp: centre of a matchup row inside its frame
+const LINE_H = 20;                               // dp between stacked map scores
+
+function openMaps(stats) {
+  if (mapsOpen?.stats === stats) return;
+  closeMaps();
+  const frameEl = stats.closest('.frame'), f = FRAMES.find(x => x.id === frameEl.dataset.frame);
+  const maps = JSON.parse(stats.dataset.maps || '[]');
+  if (!maps.length) return;
+  const from = ROW_Y(+stats.dataset.row);
+  const layer = document.createElement('div');
+  layer.className = 'map-layer';
+  const tr = `top ${DURATION}ms ${EASE_CSS}, opacity ${DURATION}ms ${EASE_CSS}`;
+  const lines = maps.map((m, j) => {
+    const side = mapSide(m);
+    const el = document.createElement('div');
+    el.className = 'map-line';
+    el.innerHTML = `<span class="score ${side === null ? '' : side === 0 ? 'win' : 'lose'}">${m[0]}</span><span class="sep">:</span>` +
+      `<span class="score ${side === null ? '' : side === 1 ? 'win' : 'lose'}">${m[1]}</span>`;
+    el.style.top = `calc(${from} * var(--u))`;
+    el.style.transition = tr;
+    layer.appendChild(el);
+    return { el, from, to: f.h / 2 + (j - (maps.length - 1) / 2) * LINE_H };
+  });
+  frameEl.appendChild(layer);
+  frameEl.querySelectorAll('.stats').forEach(s => { s.style.transition = `opacity ${DURATION}ms ${EASE_CSS}`; s.classList.add('maps-hidden'); });
+  layer.getBoundingClientRect();   // commit the start positions before animating
+  for (const l of lines) { l.el.style.top = `calc(${l.to} * var(--u))`; l.el.style.opacity = '1'; }
+  mapsOpen = { stats, layer, lines, frameEl };
+}
+function closeMaps() {
+  if (!mapsOpen) return;
+  const { layer, lines, frameEl } = mapsOpen;
+  mapsOpen = null;
+  for (const l of lines) { l.el.style.top = `calc(${l.from} * var(--u))`; l.el.style.opacity = '0'; }
+  frameEl.querySelectorAll('.stats').forEach(s => s.classList.remove('maps-hidden'));
+  setTimeout(() => layer.remove(), DURATION);
+}
+
 page.addEventListener('pointerover', e => {
   if (!isHover(e)) return;
   const id = frameOf(e.target);
   if (id) setActive(id);
+  const stats = e.target.closest('.stats.has-maps');
+  if (stats) openMaps(stats); else closeMaps();
   const team = e.target.closest('[data-team]');
   if (team && id) scheduleTip(team);
   else if (!team) hideTip();
@@ -410,7 +471,7 @@ page.addEventListener('pointerover', e => {
 page.addEventListener('pointerout', e => {
   if (!isHover(e)) return;
   if (e.target.closest('[data-team]') && !e.relatedTarget?.closest?.('[data-team]')) hideTip();
-  if (!frameOf(e.relatedTarget)) setActive(null);
+  if (!frameOf(e.relatedTarget)) { closeMaps(); setActive(null); }
 });
 
 // Touch: tap a frame to scale it, tap a logo inside the active frame for its name, tap elsewhere to close.
@@ -420,8 +481,10 @@ page.addEventListener('click', e => {
   if (!id) { setActive(null); return; }
   if (id !== active) { setActive(id); return; }
   const team = e.target.closest('[data-team]');
+  const stats = e.target.closest('.stats.has-maps');
   if (team) (tipTarget === team ? hideTip() : showTip(team));
-  else setActive(null);
+  else if (stats) (mapsOpen?.stats === stats ? closeMaps() : openMaps(stats));
+  else { closeMaps(); setActive(null); }
 });
 
 scroller.addEventListener('scroll', () => { requestRender(); }, { passive: true });
