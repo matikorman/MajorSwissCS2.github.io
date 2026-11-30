@@ -1,16 +1,20 @@
 // Data layer: Supabase when configured, otherwise a localStorage demo store with the same API.
-import { SUPABASE_URL, SUPABASE_ANON_KEY, STAGE_ID } from './config.js';
+// Everything is a JSON document in the `stages` table, keyed by id:
+//   'majors'                     → the list of majors (name, its 32 teams, which stage the public page shows)
+//   '<majorId>:stage-<n>'        → one Swiss stage (teams/seeds, scores, settings)
+// Team logos/names live in the shared `teams` table, used by every major.
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { defaultState, compute, MATCH_FRAMES } from './swiss.js';
 
-const DEMO_KEY = `swiss-bracket:v2:${STAGE_ID}`;
-const LIB_KEY = 'swiss-bracket:v2:library';
+const DEMO = 'swiss-bracket:v3:';
+const LIB_KEY = `${DEMO}library`;
 
 export async function createStore() {
   if (SUPABASE_URL && SUPABASE_ANON_KEY) return supabaseStore();
   return demoStore();
 }
 
-const normalize = s => {
+export const normalizeStage = s => {
   const d = defaultState();
   return { ...d, ...(s || {}), header: { ...d.header, ...(s?.header || {}) }, frames: { ...d.frames, ...(s?.frames || {}) } };
 };
@@ -19,37 +23,40 @@ const normalize = s => {
 async function supabaseStore() {
   const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
   const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const upload = async file => {
+    const blob = await prepareLogo(file);
+    const path = `${crypto.randomUUID()}.${extFor(blob)}`;
+    const up = await sb.storage.from('logos').upload(path, blob, { contentType: blob.type });
+    if (up.error) throw up.error;
+    return sb.storage.from('logos').getPublicUrl(path).data.publicUrl;
+  };
 
   return {
     mode: 'supabase',
-    async load() {
-      const { data, error } = await sb.from('stages').select('state').eq('id', STAGE_ID).maybeSingle();
+    async loadDoc(id) {
+      const { data, error } = await sb.from('stages').select('state').eq('id', id).maybeSingle();
       if (error) throw error;
-      return normalize(data?.state);
+      return data?.state ?? null;
     },
-    async save(state) {
-      const { error } = await sb.from('stages').upsert({ id: STAGE_ID, state, updated_at: new Date().toISOString() });
+    async saveDoc(id, state) {
+      const { error } = await sb.from('stages').upsert({ id, state, updated_at: new Date().toISOString() });
       if (error) throw error;
     },
-    subscribe(cb) {
-      const ch = sb.channel(`stage-${STAGE_ID}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'stages', filter: `id=eq.${STAGE_ID}` },
-          payload => payload.new?.state && cb(normalize(payload.new.state)))
+    subscribeDoc(id, cb) {
+      const ch = sb.channel(`doc-${id}-${Math.random().toString(36).slice(2)}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'stages', filter: `id=eq.${id}` },
+          payload => payload.new?.state && cb(payload.new.state))
         .subscribe();
       return () => sb.removeChannel(ch);
     },
-    // Team library (saved for future stages)
+    // Team library (shared by every major)
     async listTeams() {
       const { data, error } = await sb.from('teams').select('*').order('name');
       if (error) throw error;
       return data.map(t => ({ id: t.id, name: t.name, logo: t.logo_url }));
     },
     async addTeam(file, name) {
-      const blob = await prepareLogo(file);
-      const path = `${crypto.randomUUID()}.${extFor(blob)}`;
-      const up = await sb.storage.from('logos').upload(path, blob, { contentType: blob.type });
-      if (up.error) throw up.error;
-      const logo = sb.storage.from('logos').getPublicUrl(path).data.publicUrl;
+      const logo = await upload(file);
       const { data, error } = await sb.from('teams').insert({ name, logo_url: logo }).select().single();
       if (error) throw error;
       return { id: data.id, name: data.name, logo: data.logo_url };
@@ -57,13 +64,7 @@ async function supabaseStore() {
     async updateTeam(id, patch) {
       const row = {};
       if ('name' in patch) row.name = patch.name;
-      if (patch.file) {
-        const blob = await prepareLogo(patch.file);
-        const path = `${crypto.randomUUID()}.${extFor(blob)}`;
-        const up = await sb.storage.from('logos').upload(path, blob, { contentType: blob.type });
-        if (up.error) throw up.error;
-        row.logo_url = sb.storage.from('logos').getPublicUrl(path).data.publicUrl;
-      }
+      if (patch.file) row.logo_url = await upload(patch.file);
       const { data, error } = await sb.from('teams').update(row).eq('id', id).select().single();
       if (error) throw error;
       return { id: data.id, name: data.name, logo: data.logo_url };
@@ -85,31 +86,31 @@ async function supabaseStore() {
 
 /* ------------------------------------------------------------------ Demo */
 function demoStore() {
-  const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+  const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
   const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { alert('Browser storage is full — try smaller logo files.'); throw e; } };
-  const chan = 'BroadcastChannel' in window ? new BroadcastChannel(DEMO_KEY) : null;
+  const chan = 'BroadcastChannel' in window ? new BroadcastChannel(`${DEMO}docs`) : null;
 
-  if (!read(DEMO_KEY)) {
-    const { state, library } = demoSeed();
-    write(DEMO_KEY, state);
+  if (!read(`${DEMO}doc:majors`)) {
+    const { docs, library } = demoSeed();
+    for (const [id, st] of Object.entries(docs)) write(`${DEMO}doc:${id}`, st);
     if (!read(LIB_KEY)) write(LIB_KEY, library);
   }
 
   return {
     mode: 'demo',
-    async load() { return normalize(read(DEMO_KEY)); },
-    async save(state) { write(DEMO_KEY, state); chan?.postMessage('changed'); },
-    subscribe(cb) {
-      const fn = () => cb(normalize(read(DEMO_KEY)));
-      const onStorage = e => e.key === DEMO_KEY && fn();
+    async loadDoc(id) { return read(`${DEMO}doc:${id}`); },
+    async saveDoc(id, state) { write(`${DEMO}doc:${id}`, state); chan?.postMessage(id); },
+    subscribeDoc(id, cb) {
+      const fn = () => cb(read(`${DEMO}doc:${id}`));
+      const onStorage = e => e.key === `${DEMO}doc:${id}` && fn();
+      const onMsg = e => e.data === id && fn();
       window.addEventListener('storage', onStorage);
-      chan?.addEventListener('message', fn);
-      return () => { window.removeEventListener('storage', onStorage); chan?.removeEventListener('message', fn); };
+      chan?.addEventListener('message', onMsg);
+      return () => { window.removeEventListener('storage', onStorage); chan?.removeEventListener('message', onMsg); };
     },
-    async listTeams() { return (read(LIB_KEY) || []).sort((a, b) => a.name.localeCompare(b.name)); },
+    async listTeams() { return read(LIB_KEY) || []; },
     async addTeam(file, name) {
-      const logo = await blobToDataUrl(await prepareLogo(file));
-      const t = { id: crypto.randomUUID(), name, logo };
+      const t = { id: crypto.randomUUID(), name, logo: await blobToDataUrl(await prepareLogo(file)) };
       write(LIB_KEY, [...(read(LIB_KEY) || []), t]);
       return t;
     },
@@ -122,7 +123,7 @@ function demoStore() {
       return t;
     },
     async deleteTeam(id) { write(LIB_KEY, (read(LIB_KEY) || []).filter(t => t.id !== id)); },
-    resetDemo() { localStorage.removeItem(DEMO_KEY); localStorage.removeItem(LIB_KEY); },
+    resetDemo() { Object.keys(localStorage).filter(k => k.startsWith(DEMO)).forEach(k => localStorage.removeItem(k)); },
     auth: { async user() { return { email: 'demo mode' }; }, async signIn() {}, async signOut() {} },
   };
 }
@@ -146,7 +147,8 @@ function demoSeed() {
     for (const f of MATCH_FRAMES.filter(f => f.round === round))
       for (const m of c.frames[f.id].matches) state.results[m.key] = { maps: [scores[k++ % scores.length]] };
   }
-  return { state, library };
+  const majors = { majors: [{ id: 'singapore-2026', name: 'PGL Singapore 2026', teams: library.map(t => t.id), activeStage: 1 }] };
+  return { docs: { majors, 'singapore-2026:stage-1': state }, library };
 }
 
 /* ------------------------------------------------------------------ images */
