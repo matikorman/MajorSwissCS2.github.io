@@ -36,7 +36,7 @@ img { -webkit-user-drag: none; user-select: none; }
 .header, .frame:not(.front) .info, .frame:not(.front) .matchup, .frame:not(.front) .slot, .frame:not(.front) > .ghost {
   filter: brightness(var(--dimb));
 }
-.frame .hl { filter: none; }
+.frame .hl { filter: brightness(var(--hl, 1.15)); }
 
 /* ---------- Header ---------- */
 .header { position: absolute; z-index: 2; pointer-events: none; padding-top: calc(12 * var(--u)); }
@@ -100,7 +100,19 @@ img { -webkit-user-drag: none; user-select: none; }
 }
 .stats .score.win { color: var(--win); }
 .stats .score.lose { color: var(--lose); }
-.stats .sep { padding: 0 calc(1 * var(--u)); }
+.stats .sep, .map-line .sep { padding: 0 calc(1 * var(--u)); }
+.stats.has-maps { cursor: default; }
+.stats.maps-hidden { opacity: 0; }
+
+/* Map scores revealed from a Bo3 series score (positions animated from JS) */
+.map-layer { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.map-line {
+  position: absolute; left: 50%; transform: translate(-50%, -50%); opacity: 0;
+  display: flex; align-items: center; white-space: nowrap;
+  font-size: calc(14 * var(--u)); line-height: calc(20 * var(--u)); color: rgba(255,255,255,.6);
+}
+.map-line .score.win { color: var(--win); }
+.map-line .score.lose { color: var(--lose); }
 
 .slot { position: absolute; left: calc(32 * var(--u)); width: calc(128 * var(--u)); height: calc(128 * var(--u)); }
 .vertical-label {
