@@ -1,13 +1,15 @@
 // Public bracket page: renders the Swiss stage, drives hover/tap motion and the glass shader.
-import { FRAMES, compute, mapSide } from './swiss.js';
+import { FRAMES, FRAME_BY_ID, MATCH_FRAMES, compute, mapSide } from './swiss.js';
 import { createStore, normalizeStage } from './store.js';
 import { loadIndex, stageDocId, headerFor, DEFAULT_MAJOR } from './majors.js';
 import { createGlass } from './glass.js';
 
-import { LAYOUT, MOTION, TOOLTIP, GLASS, LABELS, MOBILE } from './settings.js';
+import { LAYOUT, MOTION, TOOLTIP, GLASS, LABELS, MOBILE, ROUND, STAGE_NAV, ARROWS } from './settings.js';
 
 /* ---------------------------------------------------------------- constants (all tunables live in settings.js) */
-const DESIGN_H = LAYOUT.designHeight;
+// Page height in dp: the Figma height, or taller if the round indicator needs ROUND.margin above and below it
+// under the lowest frame (the 0:3 frame ends at 1709dp, so "ROUND 4" needs 1709 + 16 + 45 + 16 = 1786dp).
+const DESIGN_H = Math.max(LAYOUT.designHeight, Math.max(...FRAMES.map(f => f.y + f.h)) + 2 * ROUND.margin + ROUND.fontSize);
 const FRAME_W = 256;
 const COLS = 6;
 const { gapMin: GAP_MIN, gapMax: GAP_MAX, marginMin: MARGIN_MIN, edge: EDGE } = LAYOUT;
@@ -55,7 +57,10 @@ if (CSS_GLASS) {
   const img = new Image();
   img.onload = () => { bgSampler = makeSampler(img); frostSrc = img; buildFrost(); updateGhosts(); };
   img.src = BG_URL;
-} else glass.onReady = img => { bgSampler = makeSampler(img); updateGhosts(); requestRender(); };
+} else {
+  document.documentElement.classList.add('gl-arrows');   // the shader draws the arrows (true plus-lighter over the glow)
+  glass.onReady = img => { bgSampler = makeSampler(img); updateGhosts(); requestRender(); };
+}
 
 // Cheap frost: the background, cover-fitted to the page, shrunk so one pixel ≈ half the blur radius
 // (the browser's smooth upscaling does the blurring), with brightness/saturation baked in.
@@ -106,6 +111,36 @@ for (const f of FRAMES) {
   mot[f.id] = { s: new Tween(1), dx: new Tween(0), dy: new Tween(0), css: '' };
 }
 const dim = new Tween(0);
+for (const f of FRAMES) { f.w = FRAME_W; f.kind ||= 'match'; }
+
+// Up/down arrows: one pair per match frame, pointing to where its winners / losers go next.
+const arrowsEl = $('arrows');
+const ARROW_SVG = `<svg viewBox="0 0 32 32"><path fill="currentColor" d="M12 5 L17 0 L32 0 L32 15 L27 20 L27 5 Z M1 16 L6 11 L21 11 L21 26 L16 31 L16 16 Z"/></svg>`;
+const ARROW_LIST = [];
+for (const f of MATCH_FRAMES) {
+  const [w, l] = f.id.split('-').map(Number);
+  for (const [kind, to] of [['up', `${w + 1}-${l}`], ['down', `${w}-${l + 1}`]]) {
+    const target = FRAME_BY_ID[to];
+    if (!target) continue;
+    const a = { id: `arrow:${f.id}:${kind}`, kind: 'arrow', dir: kind, from: f, to: target, x: 0, y: 0, w: ARROWS.size, h: ARROWS.size };
+    a.el = document.createElement('div');
+    a.el.className = `arrow ${kind}`;
+    a.el.style.color = kind === 'up' ? ARROWS.up : ARROWS.down;
+    a.el.innerHTML = kind === 'up' ? ARROW_SVG : ARROW_SVG.replace('<path', '<path transform="rotate(90 16 16)"');
+    arrowsEl.appendChild(a.el);
+    mot[a.id] = { s: new Tween(1), dx: new Tween(0), dy: new Tween(0), css: '' };
+    ARROW_LIST.push(a);
+  }
+}
+const ITEMS = [...FRAMES, ...ARROW_LIST];   // everything the hover push moves
+
+// Round indicator + stage navigation
+const roundEl = $('round-ind');
+let roundCol = 0, roundFrames = [];
+page.style.setProperty('--round-opacity', ROUND.opacity);
+page.style.setProperty('--nav-rest', STAGE_NAV.rest);
+page.style.setProperty('--nav-hover', STAGE_NAV.hover);
+page.style.setProperty('--nav-drop', STAGE_NAV.labelDrop);
 
 /* ---------------------------------------------------------------- data → DOM */
 let state = null, teamById = {}, lit = new Set(), bracket = null, major = DEFAULT_MAJOR, stageN = 1;
@@ -127,6 +162,12 @@ function render() {
     if (f.kind !== 'match' && bracket.frames[f.id].teams.length) lit.add(f.id);
     els[f.id].classList.toggle('lit', lit.has(f.id));
   }
+  // Round indicator: the round being played, or FINAL once every match is done
+  const roundNo = current ? current.round : bracket.rounds.length ? 5 : 1;
+  roundFrames = MATCH_FRAMES.filter(f => f.round === roundNo);
+  roundCol = roundFrames[0].col;
+  roundEl.textContent = bracket.complete ? 'FINAL' : `ROUND ${roundNo}`;
+  if (L.pageW) placeRound();
   if (tipTarget && !document.contains(tipTarget)) hideTip();
   mapsOpen = null;
 }
@@ -194,14 +235,92 @@ function layout() {
     page.style.height = `${L.pageH}px`;
   }
   page.style.setProperty('--dp', L.dp);
-  header.style.left = `${L.margin * L.dp}px`;
+  // Keep room for the previous-stage button (68dp + 6dp) to the left of "STAGE X" on narrow screens
+  const prevShown = !document.getElementById('stage-prev').hidden;
+  header.style.left = `${Math.max(L.margin, prevShown ? 80 : 0) * L.dp}px`;
   header.style.top = `${45 * L.dp}px`;
   for (const f of FRAMES) f.x = L.margin + f.col * (FRAME_W + L.gap);
-  for (const f of FRAMES) mot[f.id].css = '';   // force re-apply
+  placeArrows();
+  for (const it of ITEMS) mot[it.id].css = '';   // force re-apply
+  placeRound();
   buildFrost();
   apply(performance.now());
   updateGhosts();
   buildTitle();
+  requestRender();
+}
+
+// Arrows sit in the gap to the right of their frame: 20dp | 32dp arrow | 25dp at the Figma gap (77dp),
+// both margins shrinking to 0 as the gap closes to 32dp; the arrows themselves never rescale.
+function placeArrows() {
+  const extra = Math.max(0, L.gap - ARROWS.size);
+  const left = extra * ARROWS.marginLeft / (ARROWS.marginLeft + ARROWS.marginRight);
+  const half = ARROWS.size / 2, clear = ARROWS.cornerClear;
+  for (const a of ARROW_LIST) {
+    a.x = a.from.x + FRAME_W + left;
+    // Vertical: inside the overlap of the two frames, kept clear of their rounded corners,
+    // leaning toward the other arrow of the same frame (up arrows low, down arrows high).
+    const lo = Math.max(a.from.y, a.to.y), hi = Math.min(a.from.y + a.from.h, a.to.y + a.to.h);
+    let min = lo + clear, max = hi - clear;
+    if (min > max) min = max = (lo + hi) / 2;
+    a.range = [min, max];
+    a.cy = a.dir === 'up' ? max - (clear - half) : min + (clear - half);
+    a.cy = Math.min(Math.max(a.cy, min), max);
+  }
+  // Line up arrows in neighbouring gaps that land close to each other, where both can move there
+  for (const a of ARROW_LIST) for (const b of ARROW_LIST) {
+    if (b.from.col !== a.from.col + 1 || Math.abs(a.cy - b.cy) >= ARROWS.alignWithin) continue;
+    const lo = Math.max(a.range[0], b.range[0]), hi = Math.min(a.range[1], b.range[1]);
+    if (lo > hi) continue;
+    const y = Math.min(Math.max((a.cy + b.cy) / 2, lo), hi);
+    a.cy = b.cy = y;
+  }
+  for (const a of ARROW_LIST) a.y = a.cy - half;
+}
+
+// Round indicator: centred on the current round's column, ROUND.margin dp above the bottom of the page
+// and at least that far below the lowest match frame in the column.
+function placeRound() {
+  if (!roundFrames.length || !L.pageW) return;
+  const fs = ROUND.fontSize;
+  const lowest = Math.max(...FRAMES.filter(f => f.col === roundCol).map(f => f.y + f.h));   // any frame in the column
+  const top = Math.max(lowest + ROUND.margin, DESIGN_H - ROUND.margin - fs);
+  const cx = L.margin + roundCol * (FRAME_W + L.gap) + FRAME_W / 2;
+  roundEl.style.cssText = `left:${(cx * L.dp).toFixed(2)}px;top:${(top * L.dp).toFixed(2)}px;` +
+    `font-size:${(fs * L.dp).toFixed(2)}px;letter-spacing:${ROUND.letterSpacing}em`;
+  buildRoundMask();
+}
+
+// Draw a DOM text element into a white-on-transparent mask (letter-spacing included), page-anchored.
+function textMask(elsToDraw, pad = 4) {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const pr = page.getBoundingClientRect();
+  const rects = elsToDraw.map(l => l.getBoundingClientRect());
+  const x0 = Math.min(...rects.map(r => r.left)) - pr.left - pad, y0 = Math.min(...rects.map(r => r.top)) - pr.top - pad;
+  const x1 = Math.max(...rects.map(r => r.right)) - pr.left + pad, y1 = Math.max(...rects.map(r => r.bottom)) - pr.top + pad;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.ceil((x1 - x0) * dpr)); c.height = Math.max(1, Math.ceil((y1 - y0) * dpr));
+  const ctx = c.getContext('2d');
+  ctx.scale(dpr, dpr); ctx.fillStyle = '#fff';
+  elsToDraw.forEach((l, i) => {
+    const cs = getComputedStyle(l), r = rects[i], text = l.textContent;
+    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const m = ctx.measureText(text);
+    const asc = m.fontBoundingBoxAscent ?? parseFloat(cs.fontSize) * 0.8, desc = m.fontBoundingBoxDescent ?? parseFloat(cs.fontSize) * 0.2;
+    const lh = parseFloat(cs.lineHeight) || r.height;
+    const baseline = r.top - pr.top + (lh - (asc + desc)) / 2 + asc - y0;   // CSS half-leading
+    const ls = parseFloat(cs.letterSpacing) || 0;
+    if (!ls) { ctx.fillText(text, r.left - pr.left - x0, baseline); return; }
+    let x = r.left - pr.left - x0;
+    for (const ch of text) { ctx.fillText(ch, x, baseline); x += ctx.measureText(ch).width + ls; }
+  });
+  return { canvas: c, rect: [x0, y0, x1 - x0, y1 - y0] };
+}
+function buildRoundMask() {
+  if (!glass || !roundEl.textContent) return;
+  const { canvas: c, rect } = textMask([roundEl]);
+  glass.setText2(c, rect, ROUND.fill, ROUND.opacity);
+  document.documentElement.classList.add('gl-round');
   requestRender();
 }
 
@@ -231,11 +350,11 @@ function buildTitle() {
   document.documentElement.classList.add('gl-title');
 }
 
-// Position/size one frame for the current tween values. Sizes change for real (no CSS scale).
+// Position/size one item (frame or arrow) for the current tween values. Frames change size for real (no CSS scale).
 function geom(f, now) {
-  const m = mot[f.id], s = m.s.value(now), k = L.dp * s;
-  const cx = (f.x + FRAME_W / 2 + m.dx.value(now)) * L.dp, cy = (f.y + f.h / 2 + m.dy.value(now)) * L.dp;
-  return { s, k, cx, cy, w: FRAME_W * k, h: f.h * k };
+  const m = mot[f.id], s = f.kind === 'arrow' ? 1 : m.s.value(now), k = L.dp * s;
+  const cx = (f.x + f.w / 2 + m.dx.value(now)) * L.dp, cy = (f.y + f.h / 2 + m.dy.value(now)) * L.dp;
+  return { s, k, cx, cy, w: f.w * k, h: f.h * k };
 }
 function apply(now) {
   for (const f of FRAMES) {
@@ -244,57 +363,87 @@ function apply(now) {
     let css = `left:${left.toFixed(2)}px;top:${top.toFixed(2)}px;width:${g.w.toFixed(2)}px;height:${g.h.toFixed(2)}px;--k:${g.k.toFixed(5)}`;
     if (CSS_GLASS) css += `;--bx:${(-left).toFixed(2)}px;--by:${(-top).toFixed(2)}px${m.glow || ''}`;
     if (css !== m.css) { els[f.id].style.cssText = css; m.css = css; }
-    const lifted = f.id === active || g.s > 1.0005;
-    els[f.id].classList.toggle('lifted', lifted && f.id !== active);
-    els[f.id].classList.toggle('front', f.id === active);
+    const isActive = activeIds.has(f.id);
+    const lifted = isActive || g.s > 1.0005;
+    els[f.id].classList.toggle('lifted', lifted && !isActive);
+    els[f.id].classList.toggle('front', isActive);
+  }
+  for (const a of ARROW_LIST) {
+    const g = geom(a, now), m = mot[a.id];
+    const css = `left:${(g.cx - g.w / 2).toFixed(2)}px;top:${(g.cy - g.h / 2).toFixed(2)}px;width:${g.w.toFixed(2)}px;height:${g.h.toFixed(2)}px;color:${a.color || (a.dir === 'up' ? ARROWS.up : ARROWS.down)}`;
+    if (css !== m.css) { a.el.style.cssText = css; m.css = css; }
   }
   if (CSS_GLASS) dimEl.style.opacity = (dim.value(now) / DIM_MAX * MOBILE.dim).toFixed(4);
   else page.style.setProperty('--dimb', (1 - dim.value(now)).toFixed(4));
 }
 
-/* ---------------------------------------------------------------- motion */
-let active = null, running = false;
-function setActive(id) {
-  if (id === active) return;
-  const prev = active && FRAMES.find(f => f.id === active);
-  active = id;
-  const A = id && FRAMES.find(f => f.id === id);
+/* ---------------------------------------------------------------- motion
+   `active` is what is scaled: a frame id, 'round' (every match frame of the current round), or null. */
+let active = null, activeIds = new Set(), running = false;
+const groupFor = key => !key ? [] : key === 'round' ? roundFrames : [FRAME_BY_ID[key]].filter(Boolean);
+
+function setActive(key) {
+  if (key === active) return;
+  const prevGroup = groupFor(active);
+  active = key;
+  const G = groupFor(key);
+  activeIds = new Set(G.map(f => f.id));
   const now = performance.now();
-  let ax = 0, ay = 0, aw = 0, ah = 0, acx = 0, acy = 0;
-  if (A) {
-    // Edge resistance: keep the scaled frame EDGE dp inside the visible viewport.
-    aw = FRAME_W * SCALE_ACTIVE / 2; ah = A.h * SCALE_ACTIVE / 2;
-    const cx = A.x + FRAME_W / 2, cy = A.y + A.h / 2;
+  const s = SCALE_ACTIVE;
+  // The group scales as one piece about its centre (so frames in it don't run into each other),
+  // then slides back inside the viewport if it would come closer than EDGE dp to an edge.
+  const targets = new Map();   // id -> centre after scaling (dp)
+  if (G.length) {
+    const x0 = Math.min(...G.map(f => f.x)), x1 = Math.max(...G.map(f => f.x + f.w));
+    const y0 = Math.min(...G.map(f => f.y)), y1 = Math.max(...G.map(f => f.y + f.h));
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hw = (x1 - x0) * s / 2, hh = (y1 - y0) * s / 2;
     const vl = scroller.scrollLeft / L.dp + EDGE, vr = (scroller.scrollLeft + scroller.clientWidth) / L.dp - EDGE;
-    const vt = EDGE, vb = DESIGN_H - EDGE;
-    ax = edgeShift(cx - aw, cx + aw, vl, vr);
-    ay = edgeShift(cy - ah, cy + ah, vt, vb);
-    acx = cx + ax; acy = cy + ay;
+    const ex = edgeShift(cx - hw, cx + hw, vl, vr), ey = edgeShift(cy - hh, cy + hh, EDGE, DESIGN_H - EDGE);
+    // Frames in the same column restack with ROUND.groupGap between them (the gap closes in step with the scaling)
+    const sorted = [...G].sort((a, b) => a.y - b.y);
+    const stackH = sorted.reduce((h, f) => h + f.h * s, 0) + ROUND.groupGap * (sorted.length - 1);
+    const sameCol = sorted.every(f => f.col === sorted[0].col);
+    const ey2 = sameCol ? edgeShift(cy - stackH / 2, cy + stackH / 2, EDGE, DESIGN_H - EDGE) : ey;
+    let yy = cy - stackH / 2;
+    for (const f of sorted) {
+      const fx = f.x + f.w / 2, fy = f.y + f.h / 2;
+      const ty = sameCol ? yy + f.h * s / 2 + ey2 : cy + (fy - cy) * s + ey;
+      targets.set(f.id, [cx + (fx - cx) * s + ex, ty]);
+      yy += f.h * s + ROUND.groupGap;
+    }
   }
-  for (const f of FRAMES) {
+  const refs = G.length ? [...targets.values()] : prevGroup.map(f => [f.x + f.w / 2, f.y + f.h / 2]);
+  for (const f of ITEMS) {
     const m = mot[f.id];
-    if (A && f === A) { m.s.set(SCALE_ACTIVE, now); m.dx.set(ax, now); m.dy.set(ay, now); continue; }
+    if (targets.has(f.id)) {
+      const [tx, ty] = targets.get(f.id);
+      m.s.set(s, now); m.dx.set(tx - (f.x + f.w / 2), now); m.dy.set(ty - (f.y + f.h / 2), now);
+      continue;
+    }
     m.s.set(1, now);
     let dx = 0, dy = 0, delay = 0;
-    const ref = A ? { cx: acx, cy: acy } : prev ? { cx: prev.x + FRAME_W / 2, cy: prev.y + prev.h / 2 } : null;
-    if (ref) {
-      // Distance from the closest point of this frame to the centre of the scaled frame
-      const qx = Math.min(Math.max(ref.cx, f.x), f.x + FRAME_W), qy = Math.min(Math.max(ref.cy, f.y), f.y + f.h);
-      let vx = qx - ref.cx, vy = qy - ref.cy;
-      const D = Math.hypot(vx, vy);
-      const t = Math.min(Math.max((D - PUSH_NEAR) / (PUSH_FAR - PUSH_NEAR), 0), 1);
+    if (refs.length) {
+      // Distance from the closest point of this item to the centre of the nearest scaled frame
+      let best = null;
+      for (const [rx, ry] of refs) {
+        const qx = Math.min(Math.max(rx, f.x), f.x + f.w), qy = Math.min(Math.max(ry, f.y), f.y + f.h);
+        const D = Math.hypot(qx - rx, qy - ry);
+        if (!best || D < best.D) best = { D, vx: qx - rx, vy: qy - ry, rx, ry };
+      }
+      const t = Math.min(Math.max((best.D - PUSH_NEAR) / (PUSH_FAR - PUSH_NEAR), 0), 1);
       delay = REDUCED ? 0 : MOTION.delayNear + (MOTION.delayFar - MOTION.delayNear) * t;
-      if (A) {
-        if (D < 1e-6) { vx = f.x + FRAME_W / 2 - ref.cx; vy = f.y + f.h / 2 - ref.cy; }
+      if (G.length) {
+        let { vx, vy } = best;
+        if (best.D < 1e-6) { vx = f.x + f.w / 2 - best.rx; vy = f.y + f.h / 2 - best.ry; }
         const len = Math.hypot(vx, vy) || 1, push = PUSH_MAX * (1 - t);
         dx = vx / len * push; dy = vy / len * push;
       }
     }
     m.dx.set(dx, now, delay); m.dy.set(dy, now, delay);
   }
-  dim.set(A ? DIM_MAX : 0, now);
-  if (!A) hideTip();
-  if (mapsOpen && mapsOpen.stats.closest('.frame')?.dataset.frame !== id) closeMaps();
+  dim.set(G.length ? DIM_MAX : 0, now);
+  if (!G.length) hideTip();
+  if (mapsOpen && !activeIds.has(mapsOpen.stats.closest('.frame')?.dataset.frame)) closeMaps();
   run();
 }
 // Shift needed to bring [lo, hi] inside [min, max] (centred if it can't fit)
@@ -309,7 +458,7 @@ function run() { if (!running) { running = true; requestAnimationFrame(tick); } 
 function tick(now) {
   apply(now);
   draw(now);
-  const busy = dim.done(now) === false || FRAMES.some(f => { const m = mot[f.id]; return !m.s.done(now) || !m.dx.done(now) || !m.dy.done(now); });
+  const busy = dim.done(now) === false || ITEMS.some(f => { const m = mot[f.id]; return !m.s.done(now) || !m.dx.done(now) || !m.dy.done(now); });
   if (busy) requestAnimationFrame(tick);
   else { running = false; updateGhosts(); }
 }
@@ -410,19 +559,20 @@ function draw(now = performance.now()) {
   if (tipTarget) placeTip();
   if (!glass) return;
   const sx = scroller.scrollLeft, sy = scroller.scrollTop;
-  const z = id => (id === active ? 2 : els[id].classList.contains('lifted') ? 1 : 0);
+  const z = id => (activeIds.has(id) ? 2 : els[id].classList.contains('lifted') ? 1 : 0);
   const panels = [...FRAMES].sort((a, b) => z(a.id) - z(b.id)).map(f => {
     const g = geom(f, now);
     return { cx: g.cx - sx, cy: g.cy - sy, hw: g.w / 2, hh: g.h / 2, r: 32 * g.k, unit: g.k, lit: lit.has(f.id) ? 1 : 0, prog: Math.max(0, (g.s - 1) / (SCALE_ACTIVE - 1)) };
   });
   // Areas that stay at full brightness while dimmed: the active frame and highlighted matches
   const exempt = [];
-  if (active) { const g = geom(FRAMES.find(f => f.id === active), now); exempt.push({ cx: g.cx - sx, cy: g.cy - sy, hw: g.w / 2, hh: g.h / 2, r: 32 * g.k }); }
+  for (const id of activeIds) { const g = geom(FRAME_BY_ID[id], now); exempt.push({ cx: g.cx - sx, cy: g.cy - sy, hw: g.w / 2, hh: g.h / 2, r: 32 * g.k }); }
   for (const e of highlighted) {
     const r = e.getBoundingClientRect(), pad = 6 * L.dp;
     exempt.push({ cx: r.left + r.width / 2, cy: r.top + r.height / 2, hw: r.width / 2 + pad, hh: r.height / 2 + pad, r: 16 * L.dp, gain: TOOLTIP.highlight });
   }
-  glass.render({ panels, exempt, scrollX: sx, scrollY: sy, pageW: L.pageW, pageH: L.pageH, dim: dim.value(now) });
+  const arrows = ARROW_LIST.map(a => { const g = geom(a, now); return { cx: g.cx - sx, cy: g.cy - sy, size: g.w, down: a.dir === 'down' }; });
+  glass.render({ panels, exempt, arrows, scrollX: sx, scrollY: sy, pageW: L.pageW, pageH: L.pageH, dim: dim.value(now) });
 }
 
 // Figma draws the big "0:0" style labels with a lighten blend over the glass. Blend modes can't reach
@@ -436,6 +586,7 @@ function makeSampler(img) {
 function updateGhosts() {
   if (!bgSampler) return;
   updateGlowColors();
+  updateArrowColors();
   const S = bgSampler, sx = scroller.scrollLeft, sy = scroller.scrollTop;
   const scale = Math.max(L.pageW / S.iw, L.pageH / S.ih);
   const ox = (L.pageW - S.iw * scale) / 2, oy = (L.pageH - S.ih * scale) / 2;
@@ -452,6 +603,24 @@ function updateGhosts() {
     const glassC = [R / n, G / n, B / n].map((c, i) => (c * boost + 6) * 0.95 + [184, 255, 197][i] * 0.05);
     el.style.setProperty('--ghost', `rgb(${glassC.map(c => Math.min(255, Math.round(c * LABELS.dodge))).join(',')})`);
   }
+}
+
+// Arrows are plus-lighter in Figma: their colour is added to the background under them.
+// Blend modes can't reach the background layer, so the sum is worked out here from the background image.
+function updateArrowColors() {
+  if (!bgSampler || !L.pageW) return;
+  const S = bgSampler, scale = Math.max(L.pageW / S.iw, L.pageH / S.ih);
+  const ox = (L.pageW - S.iw * scale) / 2, oy = (L.pageH - S.ih * scale) / 2;
+  const rgb = c => (c.match(/\d+(\.\d+)?/g) || [0, 0, 0]).slice(0, 3).map(Number);
+  for (const a of ARROW_LIST) {
+    const px = (a.x + a.w / 2) * L.dp, py = (a.y + a.h / 2) * L.dp;
+    const u = Math.min(S.w - 1, Math.max(0, Math.round((px - ox) / (S.iw * scale) * S.w)));
+    const v = Math.min(S.h - 1, Math.max(0, Math.round((py - oy) / (S.ih * scale) * S.h)));
+    const o = (v * S.w + u) * 4, add = rgb(a.dir === 'up' ? ARROWS.up : ARROWS.down);
+    const col = `rgb(${[0, 1, 2].map(i => Math.min(255, Math.round(S.data[o + i] + add[i]))).join(',')})`;
+    if (a.color !== col) { a.color = col; mot[a.id].css = ''; }
+  }
+  apply(performance.now());
 }
 
 // CSS neon (cheap glass): tint each lit frame's glow with the background behind it, brightened like Vivid Light.
@@ -534,6 +703,7 @@ function closeMaps() {
 
 page.addEventListener('pointerover', e => {
   if (!isHover(e)) return;
+  if (e.target === roundEl) { closeMaps(); hideTip(); setActive('round'); return; }
   const id = frameOf(e.target);
   if (id) setActive(id);
   const stats = e.target.closest('.stats.has-maps');
@@ -545,15 +715,16 @@ page.addEventListener('pointerover', e => {
 page.addEventListener('pointerout', e => {
   if (!isHover(e)) return;
   if (e.target.closest('[data-team]') && !e.relatedTarget?.closest?.('[data-team]')) hideTip();
-  if (!frameOf(e.relatedTarget)) { closeMaps(); setActive(null); }
+  if (!frameOf(e.relatedTarget) && e.relatedTarget !== roundEl) { closeMaps(); setActive(null); }
 });
 
 // Touch: tap a frame to scale it, tap a logo inside the active frame for its name, tap elsewhere to close.
 page.addEventListener('click', e => {
   if (canHover.matches && e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+  if (e.target === roundEl) { setActive(active === 'round' ? null : 'round'); return; }
   const id = frameOf(e.target);
   if (!id) { setActive(null); return; }
-  if (id !== active) { setActive(id); return; }
+  if (!activeIds.has(id)) { setActive(id); return; }
   const team = e.target.closest('[data-team]');
   const stats = e.target.closest('.stats.has-maps');
   if (team) (tipTarget === team ? hideTip() : showTip(team));
@@ -579,6 +750,12 @@ const docId = stageDocId(major.id, stageN);
 let raw = await store.loadDoc(docId);
 if (!raw && index.legacy?.stage === stageN) raw = index.legacy.state;   // not yet migrated by the admin
 state = normalizeStage(raw);
+// Stage navigation next to "STAGE X": previous (no label) and next ("Next Stage"), hidden at the ends
+const stageHref = n => `?major=${encodeURIComponent(major.id)}&stage=${n}`;
+const navPrev = $('stage-prev'), navNext = $('stage-next');
+page.style.setProperty('--nav-ease', `${DURATION}ms ${EASE_CSS}`);
+navPrev.hidden = stageN <= 1; navNext.hidden = stageN >= 3;
+navPrev.href = stageHref(stageN - 1); navNext.href = stageHref(stageN + 1);
 render();
 layout();
 store.subscribeDoc(docId, s => { state = normalizeStage(s); render(); updateGhosts(); requestRender(); });

@@ -5,9 +5,9 @@
 //    drop shadow → outer glow → 1px stroke, layer after layer, so neighbouring lights compound.
 //  • Title text (white, Vivid Light at 90% fill).
 //  • 20% dim everywhere except exempt rects; the scaled frame's own glow is composited after the dim.
-import { GLOW, GLASS, TITLE } from './settings.js';
+import { GLOW, GLASS, TITLE, ARROWS } from './settings.js';
 
-const MAX = 24, MAXEX = 12;
+const MAX = 24, MAXEX = 12, MAXA = 20;
 const f = n => Number(n).toFixed(5);
 
 const VERT = `
@@ -20,6 +20,7 @@ ${lod ? '#extension GL_EXT_shader_texture_lod : enable' : ''}
 precision highp float;
 #define MAX ${MAX}
 #define MAXEX ${MAXEX}
+#define MAXA ${MAXA}
 uniform vec2 uRes;
 uniform float uDpr;
 uniform vec2 uScroll;
@@ -36,6 +37,13 @@ uniform float uExG[MAXEX];  // brightness of each exempt rect (1 = undimmed)
 uniform float uDim;
 uniform sampler2D uTitle;
 uniform vec4 uTitleRect;
+uniform sampler2D uText2;   // second vivid-light text layer (round indicator)
+uniform vec4 uText2Rect;
+uniform vec2 uText2Mix;     // fill, opacity
+uniform sampler2D uArrowTex; // up-arrow alpha shape
+uniform int uArrowCount;
+uniform vec4 uArrow[MAXA];  // centre.xy (viewport px), size px, direction (0 = up, 1 = down)
+uniform vec3 uArrowCol[2];  // up, down colours (added to what's underneath: plus-lighter)
 
 const vec3 GLOW_C = vec3(${GLOW.color.map(f).join(',')});
 
@@ -76,10 +84,12 @@ vec3 neon(vec3 col, vec2 p, vec4 r, vec4 pr) {
   float d = sdRound(p - r.xy, r.zw, pr.x);
   float dd = abs(d) / pr.y;                         // dp from the outline, either side
   float prog = pr.w;
-  // Drop shadow: solid for size*spread, then linear to size
+  // Drop shadow: solid for size*spread, then exponential decay b + (a - b) * exp(-decay * x),
+  // a = 1, b = 0, x = distance past the spread as a fraction of the remaining size (0..1)
   float sSize = ${f(GLOW.shadowSize)};
   float sSpread = sSize * mix(${f(GLOW.shadowSpreadRest)}, ${f(GLOW.shadowSpreadScaled)}, prog);
-  float ds = 1.0 - clamp((dd - sSpread) / (sSize - sSpread), 0.0, 1.0);
+  float sx = max(dd - sSpread, 0.0) / max(sSize - sSpread, 1.0);
+  float ds = sx >= 1.0 ? 0.0 : exp(-${f(GLOW.shadowDecay)} * sx);
   col = mix(col, vividFill(col, GLOW_C, ${f(GLOW.shadowFill)}), ds * ${f(GLOW.shadowOpacity)});
   // Outer glow: solid for size*spread, then linear to size (a smaller spread at rest keeps it soft)
   float gSize = ${f(GLOW.outerSize)};
@@ -141,11 +151,28 @@ void main() {
     if (uProp[i].z > 0.5 && uProp[i].w < 0.001) col = neon(col, p, uRect[i], uProp[i]);
   }
 
+  // Arrows: plus-lighter, so they brighten whatever is under them (glow included)
+  for (int i = 0; i < MAXA; i++) {
+    if (i >= uArrowCount) break;
+    vec4 A = uArrow[i];
+    vec2 uv = (p - A.xy) / A.z + 0.5;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) continue;
+    if (A.w > 0.5) uv = vec2(uv.y, 1.0 - uv.x);           // down = up rotated 90° clockwise
+    float a = texture2D(uArrowTex, uv).a;
+    col = min(col + (A.w > 0.5 ? uArrowCol[1] : uArrowCol[0]) * a, 1.0);
+  }
+
   // Title
   if (uTitleRect.z > 0.0) {
     vec2 tuv = (p + uScroll - uTitleRect.xy) / uTitleRect.zw;
     if (tuv.x >= 0.0 && tuv.y >= 0.0 && tuv.x <= 1.0 && tuv.y <= 1.0)
       col = mix(col, vividFill(col, vec3(1.0), ${f(TITLE.fill)}), texture2D(uTitle, tuv).a);
+  }
+
+  if (uText2Rect.z > 0.0) {
+    vec2 tuv = (p + uScroll - uText2Rect.xy) / uText2Rect.zw;
+    if (tuv.x >= 0.0 && tuv.y >= 0.0 && tuv.x <= 1.0 && tuv.y <= 1.0)
+      col = mix(col, vividFill(col, vec3(1.0), uText2Mix.x), texture2D(uText2, tuv).a * uText2Mix.y);
   }
 
   // Dim, except exempt rects
@@ -194,10 +221,11 @@ export function createGlass(canvas, imageUrl) {
   const U = n => gl.getUniformLocation(prog, n);
   const u = { res: U('uRes'), dpr: U('uDpr'), scroll: U('uScroll'), page: U('uPage'), img: U('uImg'), bg: U('uBg'),
     count: U('uCount'), rect: U('uRect'), prop: U('uProp'), exCount: U('uExCount'), ex: U('uEx'), exR: U('uExR'), exG: U('uExG'),
-    dim: U('uDim'), title: U('uTitle'), titleRect: U('uTitleRect') };
+    arrowTex: U('uArrowTex'), arrowCount: U('uArrowCount'), arrow: U('uArrow'), arrowCol: U('uArrowCol'),
+    dim: U('uDim'), title: U('uTitle'), titleRect: U('uTitleRect'), text2: U('uText2'), text2Rect: U('uText2Rect'), text2Mix: U('uText2Mix') };
 
-  const tex = gl.createTexture(), titleTex = gl.createTexture();
-  let titleRect = [0, 0, 0, 0];
+  const tex = gl.createTexture(), titleTex = gl.createTexture(), text2Tex = gl.createTexture();
+  let titleRect = [0, 0, 0, 0], text2Rect = [0, 0, 0, 0], text2Mix = [0.9, 0.67];
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
   const params = () => {
@@ -223,6 +251,19 @@ export function createGlass(canvas, imageUrl) {
   };
   img.src = imageUrl;
 
+  // Arrow shape (Figma "Arrow up", 32×32) rasterised at 4× into an alpha texture
+  const arrowTex = gl.createTexture();
+  {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const x = c.getContext('2d'); x.scale(4, 4); x.fillStyle = '#fff';
+    x.fill(new Path2D('M12 5 L17 0 L32 0 L32 15 L27 20 L27 5 Z M1 16 L6 11 L21 11 L21 26 L16 31 L16 16 Z'));
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, arrowTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); params();
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  const rgb = s => (String(s).match(/\d+(\.\d+)?/g) || [0, 0, 0]).slice(0, 3).map(v => Number(v) / 255);
+  const arrowCol = new Float32Array([...rgb(ARROWS.up), ...rgb(ARROWS.down)]);
+  const arrowArr = new Float32Array(MAXA * 4);
   const rectArr = new Float32Array(MAX * 4), propArr = new Float32Array(MAX * 4);
   const exArr = new Float32Array(MAXEX * 4), exR = new Float32Array(MAXEX), exG = new Float32Array(MAXEX);
   return {
@@ -235,8 +276,16 @@ export function createGlass(canvas, imageUrl) {
       gl.activeTexture(gl.TEXTURE0);
       titleRect = rect;
     },
+    setText2(c, rect, fill, opacity) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, text2Tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      params();
+      gl.activeTexture(gl.TEXTURE0);
+      text2Rect = rect; text2Mix = [fill, opacity];
+    },
     /** panels: [{cx,cy,hw,hh,r,unit,lit,prog}] viewport px, bottom-most first; exempt: [{cx,cy,hw,hh,r}] */
-    render({ panels, exempt = [], scrollX, scrollY, pageW, pageH, dim }) {
+    render({ panels, exempt = [], arrows = [], scrollX, scrollY, pageW, pageH, dim }) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       // Size from the canvas's own box (the layout viewport), not window.innerWidth/innerHeight:
       // on phones those follow the URL bar and pinch-zoom, which made the glass drift away from the DOM.
@@ -256,7 +305,12 @@ export function createGlass(canvas, imageUrl) {
       gl.uniform4fv(u.rect, rectArr); gl.uniform4fv(u.prop, propArr);
       gl.uniform1i(u.exCount, ex.length); gl.uniform4fv(u.ex, exArr); gl.uniform1fv(u.exR, exR); gl.uniform1fv(u.exG, exG);
       gl.uniform1f(u.dim, dim);
+      const al = arrows.slice(0, MAXA);
+      al.forEach((a, i) => arrowArr.set([a.cx, a.cy, a.size, a.down ? 1 : 0], i * 4));
+      gl.uniform1i(u.arrowTex, 3); gl.uniform1i(u.arrowCount, al.length);
+      gl.uniform4fv(u.arrow, arrowArr); gl.uniform3fv(u.arrowCol, arrowCol);
       gl.uniform1i(u.title, 1); gl.uniform4f(u.titleRect, ...titleRect);
+      gl.uniform1i(u.text2, 2); gl.uniform4f(u.text2Rect, ...text2Rect); gl.uniform2f(u.text2Mix, ...text2Mix);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     },
   };

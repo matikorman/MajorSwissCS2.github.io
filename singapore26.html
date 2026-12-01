@@ -15,8 +15,14 @@
     <header class="header" id="header">
       <h1 class="l1" id="h-l1"></h1>
       <p class="l2" id="h-l2"></p>
-      <p class="stage" id="h-stage"></p>
+      <div class="stage">
+        <a class="stage-nav prev" id="stage-prev" href="#" aria-label="Previous stage" hidden><svg viewBox="0 0 68 40" aria-hidden="true"><path d="M15.6 1.6 L34 20 L15.6 38.4 M31.6 1.6 L50 20 L31.6 38.4"/></svg></a>
+        <span class="stage-text" id="h-stage"></span>
+        <a class="stage-nav next" id="stage-next" href="#" aria-label="Next stage" hidden><svg viewBox="0 0 68 40" aria-hidden="true"><path d="M15.6 1.6 L34 20 L15.6 38.4 M31.6 1.6 L50 20 L31.6 38.4"/></svg><span class="stage-nav-label">Next Stage</span></a>
+      </div>
     </header>
+    <div id="arrows" aria-hidden="true"></div>
+    <div id="round-ind" class="round-ind" role="button" tabindex="0" aria-label="Highlight the current round"></div>
   </main>
   </div>
   <div id="tooltip" role="tooltip">

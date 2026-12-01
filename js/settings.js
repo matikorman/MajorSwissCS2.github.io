@@ -1,13 +1,7 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  Every value you've been tuning, in one place.
-//  Units: dp = one Figma pixel (the page is 1753 dp tall and always fits the viewport height).
-//  Edit, save, reload. Colours for winning/losing scores live in css/bracket.css (:root).
-// ─────────────────────────────────────────────────────────────────────────────
-
 export const LAYOUT = {
-  designHeight: 1753,     // Figma frame height; 1 dp = viewport height / this
+  designHeight: 1753,     // Figma frame height (minimum); the page grows taller if the round indicator needs room under the lowest frame. 1 dp = viewport height / page height
   gapMax: 64,             // dp between columns on wide screens
-  gapMin: 32,             // dp between columns before the page starts to scroll sideways
+  gapMin: 40,             // dp between columns before the page starts to scroll sideways
   gapRate: 1 / 3,         // gaps close at this fraction of the rate the viewport narrows
   marginMin: 32,          // dp side margin at the narrowest
   edge: 32,               // dp a scaled frame keeps clear of the viewport edges (edge resistance)
@@ -26,7 +20,7 @@ export const MOTION = {
 };
 
 export const TOOLTIP = {
-  delay: 1200,            // ms of hovering a logo before the tooltip appears
+  delay: 1300,            // ms of hovering a logo before the tooltip appears
   fade: 200,               // ms fade in / out
   logoFadeDelay: 50,      // ms before the hovered logo underneath starts fading out (avoids a blurred double)
   logoFade: 200,           // ms fade-out of that logo
@@ -48,14 +42,15 @@ export const GLOW = {
   outerSpreadRest: 0.2,       // spread at resting size (0..1)
   outerSpreadScaled: 0.2,     // spread when scaled up
   outerOpacity: 8,
-  shadowSize: 200,            // dp (drop shadow, linear falloff)
+  shadowSize: 50,            // dp (drop shadow, exponential falloff)
+  shadowDecay: 1,            // exponential decay rate: b + (a - b) * exp(-decay * d), d = distance past the spread ÷ (size − spread)
   shadowSpreadRest: 0.3,
   shadowSpreadScaled: 0.36,
   shadowOpacity: 0.8,
 };
 
 export const GLASS = {
-  frost: 16,              // dp blur radius of the frosted glass
+  frost: 8,              // dp blur radius of the frosted glass
   refraction: 26,         // dp edge bending
   bevel: 22,              // dp width of the refracting / specular edge
   milk: 0.8,             // brightness of the frosted body (1 = none)
@@ -78,6 +73,34 @@ export const MOBILE = {
   liftBlur: false,        // blur what's under a scaled-up frame (nicer overlap, costs GPU time)
   dim: 0.15,               // black overlay behind the scaled frame
   titleColor: '#f0ff3c',  // title colour (the WebGL version blends it with Vivid Light)
+};
+
+// Round indicator under the current round's column ("ROUND 3" / "FINAL"). Hover it to scale that round's match frames.
+export const ROUND = {
+  groupGap: 24,           // dp between a round's frames while they're all scaled up
+  fontSize: 45,           // dp
+  letterSpacing: 0.06,    // em
+  margin: 16,             // dp to the bottom of the page and to the lowest match frame above it
+  opacity: 0.67,          // Vivid Light at this opacity (the cheap mobile glass uses colour-dodge)
+  fill: 0.9,
+};
+
+// Stage navigation next to "STAGE X"
+export const STAGE_NAV = {
+  rest: 0.33,             // opacity at rest
+  hover: 0.67,            // opacity on hover
+  labelDrop: 8,           // dp the "Next Stage" label travels down as it appears
+};
+
+// Up/down arrows between columns: up → where the winners go, down → where the losers go
+export const ARROWS = {
+  size: 32,               // dp, never rescaled
+  marginLeft: 20,         // dp from the frame on the left at the Figma gap (77dp) — optically centred
+  marginRight: 25,        // dp to the frame on the right; both shrink to 0 as the gap closes to 32dp
+  cornerClear: 48,        // dp kept between an arrow's centre and the end of the edge it sits beside
+  alignWithin: 64,        // dp: arrows in neighbouring gaps closer than this get lined up horizontally
+  up: 'rgb(0, 89, 100)',  // Figma colours, drawn with plus-lighter
+  down: 'rgb(99, 40, 34)',
 };
 
 export const TITLE = {

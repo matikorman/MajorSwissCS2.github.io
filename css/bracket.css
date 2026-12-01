@@ -47,10 +47,46 @@ img { -webkit-user-drag: none; user-select: none; }
 .header .l1 { font-size: calc(78 * var(--u)); line-height: 0.971; }
 .header .l2 { font-size: calc(112 * var(--u)); line-height: 0.7769; }
 .header .stage {
-  position: absolute; top: calc(204 * var(--u)); left: 0; margin: 0;
+  position: absolute; top: calc(204 * var(--u)); left: 0; margin: 0; white-space: nowrap;
   font-family: 'Red Hat Display', sans-serif; font-weight: 300;
-  font-size: calc(75 * var(--u)); line-height: 0.971; white-space: nowrap; opacity: 0.6;
+  font-size: calc(75 * var(--u)); line-height: 0.971;
 }
+.header .stage-text { opacity: 0.6; }
+/* Stage navigation (Figma "Next Stage button"): 68×70dp, 6dp from the title */
+.stage-nav {
+  position: absolute; top: calc(7 * var(--u)); width: calc(68 * var(--u)); height: calc(70 * var(--u));
+  pointer-events: auto; color: #fff; opacity: var(--nav-rest, .33); text-decoration: none;
+  transition: opacity var(--nav-ease, 500ms ease);
+}
+.stage-nav[hidden] { display: none; }
+.stage-nav.next { left: calc(100% + 6 * var(--u)); }
+.stage-nav.prev { right: calc(100% + 6 * var(--u)); transform: scaleX(-1); }
+.stage-nav svg { position: absolute; left: 0; top: calc(9 * var(--u)); width: 100%; height: calc(40 * var(--u)); overflow: visible; mix-blend-mode: plus-lighter; }
+.stage-nav path { fill: none; stroke: currentColor; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.stage-nav-label {
+  position: absolute; left: calc(4 * var(--u)); top: calc(47 * var(--u)); white-space: nowrap;
+  font-family: 'Red Hat Display', sans-serif; font-weight: 400; font-size: calc(12 * var(--u)); line-height: normal;
+  opacity: 0; transform: translateY(calc(var(--nav-drop, 8) * -1 * var(--u)));
+  transition: opacity var(--nav-ease, 500ms ease), transform var(--nav-ease, 500ms ease);
+}
+.stage-nav:hover, .stage-nav:focus-visible { opacity: var(--nav-hover, .67); outline: none; }
+.stage-nav:hover .stage-nav-label, .stage-nav:focus-visible .stage-nav-label { opacity: 1; transform: none; }
+
+/* Round indicator (Figma "Round Indicator") */
+.round-ind {
+  position: absolute; z-index: 3; transform: translateX(-50%); white-space: nowrap; cursor: default;
+  font-family: 'Red Hat Display', sans-serif; font-weight: 300; line-height: 1;
+  color: #fff; opacity: var(--round-opacity, .67);
+}
+.gl-round .round-ind { color: transparent; opacity: 1; }          /* WebGL draws it with Vivid Light */
+.css-glass .round-ind { color: rgb(230, 230, 230); mix-blend-mode: color-dodge; }
+
+/* Up / down arrows between columns: drawn below the frames */
+#arrows { position: absolute; inset: 0; pointer-events: none; z-index: 0; filter: brightness(var(--dimb, 1)); }
+.gl-arrows #arrows { display: none; }
+.arrow { position: absolute; left: 0; top: 0; }   /* colour = background + arrow colour (plus-lighter), set from JS */
+.arrow svg { display: block; width: 100%; height: 100%; }
+
 
 /* ---------- Frames (glass panels) ---------- */
 .frame {
