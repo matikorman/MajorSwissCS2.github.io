@@ -1,192 +1,198 @@
-:root {
-  --bg: #0b0f0c; --panel: rgba(184, 255, 197, 0.05); --line: rgba(255,255,255,.12);
-  --text: #fff; --muted: rgba(255,255,255,.55); --win: #01dff9; --lose: #ff7466; --accent: #b8ffc5;
-}
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-body {
-  margin: 0; background: radial-gradient(1200px 700px at 10% 0%, #1d2410, transparent),
-    radial-gradient(900px 600px at 100% 100%, #2a1312, transparent), var(--bg);
-  background-attachment: fixed;
-  color: var(--text); font-family: 'Jost', system-ui, sans-serif; font-size: 15px; padding-bottom: 96px;
-}
-h2, h3 { font-family: 'Fredoka', sans-serif; font-weight: 500; margin: 0; }
-h2 { font-size: 22px; }
-code { font-size: 13px; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 6px; }
-a { color: var(--accent); }
+import assert from 'node:assert/strict';
+import { compute, defaultState, pairGroup, readResult, nameFromFile, seedFromFile, diffForSave, pruneOrphans, setResultByTeams, defaultBestOf, nextStageSeeds } from '../js/swiss.js';
 
-.topbar {
-  position: sticky; top: 0; z-index: 10; display: flex; justify-content: space-between; align-items: center;
-  padding: 14px 24px; background: rgba(10,14,11,.75); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line);
-}
-.brand { font-family: 'Fredoka', sans-serif; font-size: 20px; display: flex; gap: 10px; align-items: center; }
-.badge { font-family: 'Jost'; font-size: 12px; padding: 3px 10px; border-radius: 99px; background: rgba(255,255,255,.1); color: var(--muted); }
-.badge.demo { background: rgba(255,116,102,.15); color: var(--lose); }
-.badge.live { background: rgba(1,223,249,.12); color: var(--win); }
-.topbar nav { display: flex; gap: 16px; align-items: center; }
+let seed = 1;
+const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
-.card {
-  max-width: 1100px; margin: 24px auto; padding: 24px; border-radius: 32px;
-  background: var(--panel); border: 1px solid var(--line);
-  box-shadow: 0 0 40px rgba(255,255,255,.04) inset;
+function makeState() {
+  const s = defaultState();
+  s.teams = Array.from({ length: 16 }, (_, i) => ({ id: `t${i + 1}`, name: `Team ${i + 1}`, seed: i + 1, logo: '' }));
+  return s;
 }
-.card.narrow { max-width: 420px; }
-.card-head { margin-bottom: 16px; }
-.hint { color: var(--muted); margin: 6px 0 0; line-height: 1.45; }
+function playOpen(state) {
+  const c = compute(state);
+  const res = { ...state.results };
+  let n = 0;
+  for (const f of Object.values(c.frames)) for (const m of f.matches || []) {
+    if (!m.key || m.winner) continue;
+    const leftWins = rand() < 0.5 + (state.teams.find(t => t.id === m.b).seed - state.teams.find(t => t.id === m.a).seed) / 40;
+    const map = () => { const ot = rand() < 0.15 ? 3 * Math.ceil(rand() * 2) : 0; const lo = Math.floor(rand() * (12 + ot)); return leftWins ? [13 + ot, lo] : [lo, 13 + ot]; };
+    res[m.key] = { maps: m.bestOf === 1 ? [map()] : (rand() < 0.5 ? [map(), map()] : [map(), map().reverse(), map()]) };
+    n++;
+  }
+  return { state: { ...state, results: res }, n };
+}
 
-label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
-input, select {
-  font: inherit; color: var(--text); background: rgba(0,0,0,.35); border: 1px solid var(--line);
-  border-radius: 12px; padding: 9px 12px; min-width: 0;
-}
-input:focus, select:focus { outline: 2px solid rgba(184,255,197,.5); outline-offset: 1px; }
-button, .button {
-  font: inherit; cursor: pointer; border: 0; border-radius: 999px; padding: 9px 18px;
-  background: var(--accent); color: #0b0f0c; font-weight: 500; display: inline-flex; align-items: center; gap: 6px;
-}
-button.ghost, .button.ghost { background: rgba(255,255,255,.08); color: var(--text); }
-button.danger, .button.danger { color: var(--lose); }
-button:disabled { opacity: .5; cursor: default; }
-.actions { display: flex; gap: 10px; flex-wrap: wrap; }
-.actions.end { justify-content: flex-end; }
-.row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-@media (max-width: 700px) { .row3 { grid-template-columns: 1fr; } }
+// Basic helpers
+assert.equal(nameFromFile('team_vitality.png'), 'team vitality');
+assert.equal(nameFromFile('01 - Team Spirit.webp'), 'Team Spirit');
+assert.equal(seedFromFile('01 - Team Spirit.webp'), 1);
+assert.equal(seedFromFile('Team Spirit.webp'), null);
+assert.deepEqual(readResult({ maps: [[13, 10]] }, 1).side, 0);
+assert.deepEqual(readResult({ maps: [[13, 13]] }, 1).side, null);
+assert.deepEqual(readResult({ maps: [[13, 10], [7, 13], [16, 14]] }, 3).display, [2, 1]);
+assert.deepEqual(readResult({ maps: [[13, 10]] }, 3).side, null);
+// Preliminary scorelines under 13 rounds stay undecided
+assert.equal(readResult({ maps: [[10, 5]] }, 1).side, null);
+assert.equal(readResult({ maps: [[10, 5]] }, 1).started, true);
+assert.equal(readResult({ maps: [[12, 3]] }, 1).side, null);
+assert.equal(readResult({ maps: [[16, 14]] }, 1).side, 0);
+assert.deepEqual(readResult({ maps: [[13, 7], [5, 2]] }, 3).display, [1, 0]);
+assert.equal(readResult({ maps: [[13, 7], [5, 2]] }, 3).maps.length, 2);
+assert.equal(readResult({ maps: [[13, 7], [13, 2]] }, 3).side, 0);
+assert.equal(defaultBestOf('0-0'), 1); assert.equal(defaultBestOf('1-1'), 1);
+assert.equal(defaultBestOf('2-0'), 3); assert.equal(defaultBestOf('2-2'), 3); assert.equal(defaultBestOf('1-2'), 3);
 
-#login-form { display: grid; gap: 14px; margin-top: 16px; }
-.error { color: var(--lose); min-height: 1em; margin: 0; }
+// Round 1 / Round 2 seeding
+{
+  let s = makeState();
+  let c = compute(s);
+  assert.deepEqual(c.frames['0-0'].matches.map(m => [m.a, m.b]), Array.from({ length: 8 }, (_, i) => [`t${i + 1}`, `t${i + 9}`]));
+  // Top seeds all win
+  for (const m of c.frames['0-0'].matches) s.results[m.key] = { maps: [[13, 5]] };
+  c = compute(s);
+  assert.deepEqual(c.frames['1-0'].matches.map(m => [m.a, m.b]), [['t1', 't8'], ['t2', 't7'], ['t3', 't6'], ['t4', 't5']]);
+  assert.deepEqual(c.frames['0-1'].matches.map(m => [m.a, m.b]), [['t9', 't16'], ['t10', 't15'], ['t11', 't14'], ['t12', 't13']]);
+  assert.equal(c.frames['2-0'].matches.length, 0, 'round 3 waits for round 2');
+}
 
-/* Teams */
-.drop {
-  display: grid; place-items: center; height: 96px; border: 1.5px dashed rgba(255,255,255,.25); border-radius: 24px;
-  color: var(--muted); cursor: pointer; font-size: 15px; transition: background .2s, border-color .2s;
+// Valve 6-team table: rematch avoidance picks the next row
+{
+  const r = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const played = (x, y) => (x === 'a' && y === 'f') || (x === 'f' && y === 'a');
+  assert.deepEqual(pairGroup(r, played), [['a', 'e'], ['b', 'f'], ['c', 'd']]);
+  assert.deepEqual(pairGroup(r, () => false), [['a', 'f'], ['b', 'e'], ['c', 'd']]);
 }
-.drop.over { background: rgba(184,255,197,.08); border-color: var(--accent); }
-.library { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin-top: 16px; }
-.team-card {
-  display: grid; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 10px;
-  padding: 8px 10px; border-radius: 18px; background: rgba(0,0,0,.25); border: 1px solid var(--line); cursor: grab;
-}
-.team-card img, .logo { width: 44px; height: 44px; object-fit: contain; display: block; }
-.team-card .logo-btn { padding: 0; background: none; border-radius: 10px; }
-.team-card input { width: 100%; padding: 6px 8px; border-radius: 8px; background: transparent; border-color: transparent; }
-.team-card input:hover { border-color: var(--line); }
-.team-card .x { background: none; color: var(--muted); padding: 4px 8px; font-size: 18px; }
-.team-card .seed-tag:empty { display: none; }
-.team-card .seed-tag { grid-column: 2 / 4; font-size: 12px; color: var(--accent); margin-top: -6px; padding-left: 9px; }
-.empty-note { color: var(--muted); }
 
-/* Seeds */
-.seeds { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 24px; }
-@media (max-width: 760px) { .seeds { grid-template-columns: 1fr; } }
-.seed-row { display: grid; grid-template-columns: 28px 36px 1fr; gap: 10px; align-items: center; padding: 4px; border-radius: 14px; }
-.seed-row.over { background: rgba(184,255,197,.1); }
-.seed-row .num { font-family: 'Fredoka'; color: var(--muted); text-align: right; }
-.seed-row .logo { width: 36px; height: 36px; }
+// Buchholz example from the spec
+{
+  // Simulate until round 3 is generated and check ranking order inside a group.
+  let s = makeState();
+  for (let i = 0; i < 2; i++) s = playOpen(s).state;
+  const c = compute(s);
+  for (const id of ['2-0', '1-1', '0-2']) {
+    const ms = c.frames[id].matches;
+    const group = ms.flatMap(m => [m.a, m.b]);
+    const seedOf = x => s.teams.find(t => t.id === x).seed;
+    const best = [...group].sort((p, q) => (c.buchholz[q] - c.buchholz[p]) || (seedOf(p) - seedOf(q)))[0];
+    assert.equal(ms[0].a, best, `top Buchholz seed leads ${id}`);
+    // Buchholz = sum of opponents' (w - l)
+    for (const t of group) {
+      const exp = c.records[t].opp.reduce((sum, o) => sum + c.records[o].w - c.records[o].l, 0);
+      assert.equal(c.buchholz[t], exp);
+    }
+  }
+}
 
-/* Matches */
-.round { margin-top: 18px; }
-.round h3 { font-size: 16px; color: var(--muted); margin-bottom: 10px; display: flex; gap: 10px; align-items: center; }
-.round h3 .status { font-family: 'Jost'; font-size: 12px; padding: 2px 10px; border-radius: 99px; background: rgba(255,255,255,.08); }
-.round h3 .status.done { color: var(--win); background: rgba(1,223,249,.1); }
-.frames { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
-/* Matches: a wider card, three frames side by side on wide screens */
-.card.wide { max-width: 1640px; }
-@media (min-width: 1240px) { .card.wide .frames { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.fcard { border: 1px solid var(--line); border-radius: 24px; padding: 14px; background: rgba(0,0,0,.2); }
-.fhead { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-.fhead .label { font-family: 'Fredoka'; font-size: 26px; color: rgba(255,255,255,.4); margin-right: auto; }
-.seg { display: inline-flex; background: rgba(255,255,255,.06); border-radius: 99px; padding: 3px; }
-.seg button { background: none; color: var(--muted); padding: 5px 12px; font-size: 13px; }
-.seg button.on { background: rgba(255,255,255,.16); color: #fff; }
-.fhead input[type=date] { padding: 5px 10px; font-size: 13px; color-scheme: dark; }
-.pending { color: var(--muted); font-size: 14px; padding: 6px 2px; }
+// Monte Carlo: full stages are always valid
+for (let run = 0; run < 3000; run++) {
+  let s = makeState();
+  for (let i = 0; i < 6; i++) { const r = playOpen(s); s = r.state; if (!r.n) break; }
+  const c = compute(s);
+  assert.ok(c.complete, 'stage completes');
+  const count = id => c.frames[id].teams.length;
+  assert.deepEqual(['3-0', '3-1', '3-2', '0-3', '1-3', '2-3'].map(count), [2, 3, 3, 2, 3, 3]);
+  for (const [id, n] of Object.entries({ '0-0': 8, '1-0': 4, '0-1': 4, '2-0': 2, '1-1': 4, '0-2': 2, '2-1': 3, '1-2': 3, '2-2': 3 }))
+    assert.equal(c.frames[id].matches.length, n, id);
+  // No rematches anywhere
+  for (const t of Object.keys(c.records)) {
+    const o = c.records[t].opp; assert.equal(new Set(o).size, o.length, `rematch for ${t}`);
+  }
+  assert.equal(c.orphans.length, 0);
+}
 
-.match { border-top: 1px solid var(--line); padding: 10px 0 8px; }
-.match:first-of-type { border-top: 0; }
-.teams { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
-.side { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.side.right { flex-direction: row-reverse; text-align: right; }
-.side .logo { width: 32px; height: 32px; flex: none; }
-.side .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
-.side.win .name { color: var(--win); }
-.side.lose .name { color: var(--lose); opacity: .85; }
-.series { font-family: 'Fredoka'; font-size: 18px; min-width: 44px; text-align: center; color: var(--muted); }
-.maps { display: grid; gap: 6px; margin-top: 8px; }
-.map { display: grid; grid-template-columns: 1fr 62px 58px 14px 58px 1fr; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
-.map .mlabel { text-align: right; padding-right: 6px; }
-.map input { text-align: center; padding: 6px 4px; }
-.map input.mname { text-transform: lowercase; margin-right: 6px; }
-.map input.win { color: var(--win); border-color: rgba(1,223,249,.45); }
-.map input.lose { color: var(--lose); border-color: rgba(255,116,102,.35); }
-.map .sep { text-align: center; }
-.override-toggle { background: none; color: var(--muted); padding: 2px 0; font-size: 12px; text-decoration: underline; }
-.override { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; margin-top: 6px; }
-.override select { padding: 5px 8px; font-size: 13px; }
-.tag { font-size: 11px; color: var(--accent); }
+// Editing an early score clears downstream results
+{
+  let s = makeState();
+  for (let i = 0; i < 6; i++) s = playOpen(s).state;
+  const c = compute(s);
+  const m = c.frames['0-0'].matches[0];
+  const edited = { ...s, results: { ...s.results, [m.key]: { maps: [m.maps[0].slice().reverse()] } } };
+  const d = diffForSave(s, edited);
+  assert.ok(d.cleared.length > 0 && d.changedFrames.includes('1-0'));
+  const pruned = pruneOrphans(edited);
+  assert.equal(compute(pruned).orphans.length, 0);
+}
 
-.savebar {
-  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20;
-  display: flex; gap: 12px; align-items: center; padding: 10px 10px 10px 22px; border-radius: 999px;
-  background: rgba(20,26,21,.9); backdrop-filter: blur(16px); border: 1px solid var(--line);
-  box-shadow: 0 10px 40px rgba(0,0,0,.5);
+// Map names ride along with their maps
+{
+  const r = readResult({ maps: [[13, 7], null, [null, null]], names: ['mirage', 'anc', 'Nuke'] }, 3);
+  assert.deepEqual(r.lineup.map(x => x.name), ['mira', 'anc', 'nuke']);
+  assert.deepEqual(r.lineup.map(x => x.m), [[13, 7], null, null]);
+  assert.deepEqual(r.display, [1, 0]);
 }
-dialog {
-  border: 1px solid var(--line); border-radius: 28px; background: #121812; color: var(--text); padding: 24px; max-width: 520px; width: calc(100% - 32px);
-}
-dialog::backdrop { background: rgba(0,0,0,.6); backdrop-filter: blur(3px); }
-dialog ul { color: var(--muted); padding-left: 18px; max-height: 260px; overflow: auto; }
-.toast {
-  position: fixed; left: 50%; top: 76px; transform: translate(-50%, -20px); opacity: 0; transition: .3s cubic-bezier(.33,0,.66,1);
-  background: rgba(20,26,21,.95); border: 1px solid var(--line); padding: 10px 18px; border-radius: 99px; z-index: 30; pointer-events: none;
-}
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-/* ---------- Majors / stages tabs ---------- */
-.tabs { max-width: 1100px; margin: 24px auto -8px; display: flex; gap: 8px; flex-wrap: wrap; padding: 0 4px; }
-.tabs-stage { margin-top: 40px; }
-.tab {
-  background: rgba(255,255,255,.06); color: var(--muted); border: 1px solid var(--line);
-  padding: 9px 18px; border-radius: 999px; font-weight: 500;
+// Seed snapshots: a team's seed in a frame is its rank when that round was drawn
+{
+  let s = makeState();
+  for (let i = 0; i < 6; i++) s = playOpen(s).state;
+  const c = compute(s);
+  for (let k = 1; k <= 16; k++) assert.equal(c.seeds['0-0'][`t${k}`].seed, k, 'round 1 seed = initial seed');
+  for (const id of ['1-0', '0-1']) assert.deepEqual(Object.values(c.seeds[id]).map(x => x.seed).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
+  for (const id of ['0-3', '1-3', '2-3', '3-0', '3-1', '3-2']) assert.ok(c.seeds[id], id);
 }
-.tab.on { background: var(--accent); color: #0b0f0c; border-color: transparent; }
-.tabs-major .tab { font-family: 'Fredoka', sans-serif; font-size: 16px; }
-.tabs-stage .tab.on { background: rgba(184,255,197,.18); color: #fff; border-color: rgba(184,255,197,.5); }
-.tab.add { border-style: dashed; }
-.live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--win); margin-left: 6px; vertical-align: middle; box-shadow: 0 0 8px var(--win); }
-.major-row { align-items: end; }
-.major-count { display: flex; flex-direction: column; gap: 2px; }
-#major-count { font-family: 'Fredoka', sans-serif; font-size: 26px; }
-#major-count.over { color: var(--lose); }
 
-/* ---------- Team search + membership ---------- */
-.toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
-.toolbar input[type=search] { flex: 1 1 240px; }
-.team-card { opacity: .55; }
-.team-card.in { opacity: 1; border-color: rgba(184,255,197,.35); }
-.pick { position: relative; cursor: pointer; flex-direction: row; }
-.pick input { position: absolute; opacity: 0; }
-.pick span { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid rgba(255,255,255,.35); display: grid; place-items: center; }
-.pick input:checked + span { background: var(--accent); border-color: var(--accent); }
-.pick input:checked + span::after { content: '✓'; color: #0b0f0c; font-size: 14px; font-weight: 700; }
-.pick input:focus-visible + span { outline: 2px solid rgba(184,255,197,.6); outline-offset: 2px; }
+// Automation helper
+{
+  let s = makeState();
+  s = setResultByTeams(s, 't9', 't1', [[13, 11]]);
+  const c = compute(s);
+  assert.equal(c.frames['0-0'].matches[0].winner, 't9');
+}
 
-/* ---------- Seed picker ---------- */
-.seed-pick {
-  width: 100%; justify-content: flex-start; background: rgba(0,0,0,.35); color: var(--text);
-  border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px; min-height: 46px; font-weight: 400;
+console.log('All Swiss engine tests passed');
+
+// ── Full stages, step by step (one match at a time): standings, Buchholz after qualifying, next-stage seeds
+{
+  // Independent Buchholz from every decided match on the page
+  const independent = c => {
+    const r = {}, opp = {};
+    for (const f of Object.values(c.frames)) for (const m of f.matches || []) {
+      if (!m.winner) continue;
+      for (const id of [m.a, m.b]) { r[id] ||= { w: 0, l: 0 }; opp[id] ||= []; }
+      r[m.winner].w++; r[m.loser].l++; opp[m.a].push(m.b); opp[m.b].push(m.a);
+    }
+    return Object.fromEntries(Object.keys(r).map(id => [id, opp[id].reduce((s, o) => s + r[o].w - r[o].l, 0)]));
+  };
+  let moved = 0, reordered = 0;
+  for (let run = 0; run < 300; run++) {
+    let s = makeState();
+    const seen = {};      // Buchholz of each team when it first reached 3-x
+    let prevOrder = {};
+    for (let step = 0; step < 40; step++) {
+      const c0 = compute(s);
+      const open = Object.values(c0.frames).flatMap(f => f.matches || []).filter(m => m.key && !m.winner);
+      if (!open.length) break;
+      const m = open[Math.floor(rand() * open.length)];
+      const left = rand() < 0.5;
+      const map = () => left ? [13, Math.floor(rand() * 12)] : [Math.floor(rand() * 12), 13];
+      s = { ...s, results: { ...s.results, [m.key]: { maps: m.bestOf === 1 ? [map()] : [map(), map()] } } };
+      const c = compute(s);
+      const ind = independent(c);
+      for (const [id, b] of Object.entries(ind)) assert.equal(c.buchholz[id], b, `Buchholz of ${id}`);
+      for (const fid of ['3-0', '3-1', '3-2', '0-3', '1-3', '2-3']) {
+        const t = c.frames[fid].teams;
+        for (let i = 1; i < t.length; i++) {
+          const [a, b] = [t[i - 1], t[i]];
+          assert.ok(c.buchholz[a] > c.buchholz[b] || (c.buchholz[a] === c.buchholz[b] && +a.slice(1) < +b.slice(1)), `${fid} order`);
+        }
+        t.forEach((id, i) => assert.equal(c.seeds[fid][id].seed, i + 1, 'tooltip seed = position'));
+        t.forEach((id, i) => assert.equal(c.seeds[fid][id].buchholz, c.buchholz[id], 'tooltip Buchholz is live'));
+        if (prevOrder[fid] && prevOrder[fid].length === t.length && prevOrder[fid].join() !== t.join()) reordered++;
+        prevOrder[fid] = t;
+        for (const id of t) if (fid[0] === '3') { if (!(id in seen)) seen[id] = c.buchholz[id]; else if (seen[id] !== c.buchholz[id]) { moved++; seen[id] = c.buchholz[id]; } }
+      }
+    }
+    const c = compute(s);
+    assert.ok(c.complete, 'stage finishes');
+    assert.equal(c.advanced.length, 8); assert.equal(c.eliminated.length, 8);
+    const next = nextStageSeeds(s);
+    assert.deepEqual(next.map(t => t.seed), [9, 10, 11, 12, 13, 14, 15, 16]);
+    assert.deepEqual(next.map(t => t.id), [...c.frames['3-0'].teams, ...c.frames['3-1'].teams, ...c.frames['3-2'].teams]);
+  }
+  assert.ok(moved > 0, 'Buchholz changes after qualifying are picked up');
+  assert.ok(reordered > 0, 'Advanced frames re-sort when it does');
+  console.log(`  300 stages played match by match: ${moved} post-qualification Buchholz changes, ${reordered} re-sorts`);
+  // Unfinished stage: no next-stage seeds
+  assert.equal(nextStageSeeds(makeState()), null);
 }
-.seed-pick img { width: 32px; height: 32px; object-fit: contain; }
-.seed-pick .muted { color: var(--muted); }
-.seed-row { grid-template-columns: 28px 1fr; }
-.picker {
-  position: absolute; z-index: 40; width: 320px; max-height: 420px; display: flex; flex-direction: column; gap: 8px;
-  padding: 10px; border-radius: 20px; background: rgba(18,24,19,.97); border: 1px solid var(--line);
-  box-shadow: 0 20px 60px rgba(0,0,0,.6); backdrop-filter: blur(16px);
-}
-.picker-list { overflow: auto; display: flex; flex-direction: column; gap: 2px; }
-.pick-item {
-  justify-content: flex-start; background: none; color: var(--text); border-radius: 12px; padding: 6px 10px; font-weight: 400; gap: 10px;
-}
-.pick-item:hover, .pick-item:focus-visible { background: rgba(255,255,255,.08); }
-.pick-item img { width: 30px; height: 30px; object-fit: contain; }
-.pick-item em { margin-left: auto; font-style: normal; font-size: 12px; color: var(--accent); }

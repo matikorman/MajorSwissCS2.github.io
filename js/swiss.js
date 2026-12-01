@@ -210,11 +210,14 @@ export function compute(state) {
     const all = pending.flatMap(g => buildFrame(g.id, g.pairs));
     const done = all.every(m => m.winner);
     out.rounds.push({ round, complete: done, frames: pending.map(g => g.id) });
-    if (!done) { pending = null; break; }
+    // Every decided match counts straight away (records, Buchholz, Advanced / Eliminated), even while
+    // the rest of its round is still being played; the next round is only paired once all of it is done.
     for (const m of all) {
+      if (!m.winner) continue;
       rec[m.winner].w++; rec[m.loser].l++;
       rec[m.a].opp.push(m.b); rec[m.b].opp.push(m.a);
     }
+    if (!done) { pending = null; break; }
     if (round === 5) { pending = null; break; }
     // Group the teams still alive by record.
     const groups = {};
@@ -238,22 +241,26 @@ export function compute(state) {
       });
   }
 
-  // Advanced / eliminated slots, ordered by initial seed.
+  // Advanced / eliminated slots, top to bottom in standing order: Buchholz (difficulty), then initial seed.
+  // Buchholz keeps moving after a team is through, as its opponents play on, so the order can change.
+  const byStanding = (a, b) => (buchholz(b) - buchholz(a)) || (seedOf(a) - seedOf(b));
   for (const t of teams) {
     const r = rec[t.id];
     if (r.w >= WIN_TARGET) out.frames[`${WIN_TARGET}-${r.l}`]?.teams.push(t.id);
     else if (r.l >= WIN_TARGET) out.frames[`${r.w}-${WIN_TARGET}`]?.teams.push(t.id);
   }
   for (const f of FRAMES) if (f.kind !== 'match') {
-    out.frames[f.id].teams.sort((a, b) => seedOf(a) - seedOf(b));
-    // Final standing inside an Advanced / Eliminated frame
-    if (out.frames[f.id].teams.length)
-      snapshot(f.id, [...out.frames[f.id].teams].sort((a, b) => (buchholz(b) - buchholz(a)) || (seedOf(a) - seedOf(b))));
+    out.frames[f.id].teams.sort(byStanding);
+    if (out.frames[f.id].teams.length) snapshot(f.id, out.frames[f.id].teams);
   }
   for (const t of teams) out.buchholz[t.id] = buchholz(t.id);
 
   out.orphans = Object.keys(state.results || {}).filter(k => !out.usedKeys.has(k));
   out.complete = out.rounds.length === 5 && out.rounds[4].complete;
+  // Final standings (best first): 3-0 teams, then 3-1, then 3-2, each in Buchholz order, then the eliminated.
+  const ids = list => list.flatMap(id => out.frames[id].teams);
+  out.advanced = ids(['3-0', '3-1', '3-2']);
+  out.eliminated = ids(['2-3', '1-3', '0-3']);
   return out;
 }
 
@@ -286,4 +293,16 @@ export function setResultByTeams(state, teamA, teamB, maps) {
     if (m.a === teamB && m.b === teamA) return { ...state, results: { ...state.results, [m.key]: { maps: maps.map(([x, y]) => [y, x]) } } };
   }
   throw new Error('No open match between those teams');
+}
+
+/**
+ * Seeds for the next stage, from a finished stage: the advancing teams take seeds 9-16 in standing order
+ * (#1 of 3-0, #2 of 3-0, #1 of 3-1 … #3 of 3-2). Returns [{ id, name, logo, seed }] or null if the stage isn't finished.
+ */
+export const NEXT_STAGE_FIRST_SEED = 9;
+export function nextStageSeeds(state) {
+  const c = compute(state);
+  if (!c.complete || c.advanced.length !== 8) return null;
+  const byId = Object.fromEntries((state.teams || []).map(t => [t.id, t]));
+  return c.advanced.map((id, i) => ({ id, name: byId[id]?.name || '', logo: byId[id]?.logo || '', seed: NEXT_STAGE_FIRST_SEED + i }));
 }

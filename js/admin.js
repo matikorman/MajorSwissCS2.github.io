@@ -1,6 +1,6 @@
 // Admin portal: majors → stages. Teams library (shared), each major's 32 teams, seeding, scores, frame settings.
 import { createStore, normalizeStage } from './store.js';
-import { compute, diffForSave, pruneOrphans, MATCH_FRAMES, nameFromFile, seedFromFile, readResult } from './swiss.js';
+import { compute, diffForSave, pruneOrphans, MATCH_FRAMES, nameFromFile, seedFromFile, readResult, nextStageSeeds, NEXT_STAGE_FIRST_SEED } from './swiss.js';
 import { STAGES, TEAMS_PER_MAJOR, DEFAULT_MAJOR, stageDocId, autoHeader, loadIndex, newMajorId } from './majors.js';
 
 const $ = s => document.querySelector(s);
@@ -9,7 +9,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const label = id => id.replace('-', ':');
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
 
-let store, index, majorId, stageN, saved, draft, library = [], unsubscribe = null;
+let store, index, majorId, stageN, saved, draft, library = [], unsubscribe = null, unsubscribePrev = null, carried = null;
 let showFilter = 'major', search = '';
 
 /* ------------------------------------------------------------------ boot */
@@ -55,7 +55,64 @@ async function openStage() {
   });
   history.replaceState(null, '', `?major=${encodeURIComponent(majorId)}&stage=${stageN}`);
   renderTabs(); renderMajor(); renderLibrary(); renderStage();
+  await watchPreviousStage();
 }
+
+/* ------------------------------------------------------------------ seeds 9-16 from the previous stage */
+// The 8 teams advancing from stage n-1 take seeds 9-16 here, in standing order (#1 of 3-0 … #3 of 3-2).
+// Empty seeds fill in automatically once that stage is finished; anything already seeded is only replaced on request,
+// since the order can still change if a late result moves someone's Buchholz.
+async function watchPreviousStage() {
+  unsubscribePrev?.(); unsubscribePrev = null; carried = null;
+  if (stageN <= 1) { renderCarry(); return; }
+  const prevId = stageDocId(majorId, stageN - 1);
+  const m = majorId, n = stageN;
+  const update = raw => { if (majorId !== m || stageN !== n) return; carried = { stage: stageN - 1, seeds: raw ? nextStageSeeds(normalizeStage(raw)) : null }; autoCarry(); renderCarry(); };
+  update(await store.loadDoc(prevId));
+  unsubscribePrev = store.subscribeDoc(prevId, update);
+}
+const carrySlots = () => draft.teams.filter(t => t.seed >= NEXT_STAGE_FIRST_SEED);
+const carryMatches = () => carried?.seeds && carried.seeds.every(c => draft.teams.some(t => t.id === c.id && t.seed === c.seed));
+function applyCarry() {
+  const ids = new Set(carried.seeds.map(t => t.id));
+  const clashes = draft.teams.filter(t => ids.has(t.id) && t.seed < NEXT_STAGE_FIRST_SEED);
+  draft.teams = [
+    ...draft.teams.filter(t => !ids.has(t.id) && t.seed < NEXT_STAGE_FIRST_SEED),
+    ...carried.seeds.map(t => { const lib = library.find(l => l.id === t.id); return { id: t.id, name: lib?.name || t.name, logo: lib?.logo || t.logo, seed: t.seed }; }),
+  ].sort((a, b) => a.seed - b.seed);
+  const added = carried.seeds.map(t => t.id).filter(id => !major().teams.includes(id));
+  if (added.length) { major().teams.push(...added); saveIndex(); renderMajor(); }
+  changed({ seeds: true });
+  if (clashes.length) toast(`${clashes.map(t => t.name).join(', ')} moved from seed ${clashes.map(t => t.seed).join(', ')} to 9–16`);
+}
+function autoCarry() {
+  if (carried?.seeds && carrySlots().length === 0) {
+    applyCarry();
+    toast(`Seeds 9–16 filled from Stage ${carried.stage} results — save to keep them`);
+  }
+}
+function renderCarry() {
+  const el = $('#carry');
+  el.hidden = !carried;
+  if (!carried) return;
+  const n = carried.stage;
+  if (!carried.seeds) {
+    el.className = 'carry';
+    el.innerHTML = `Seeds 9–16 fill in from Stage ${n} once its last match is decided (#1 of 3-0, #2 of 3-0, #1 of 3-1 … #3 of 3-2).`;
+  } else if (carryMatches()) {
+    el.className = 'carry ok';
+    el.innerHTML = `Seeds 9–16 are Stage ${n}'s advancing teams, in standing order.`;
+  } else {
+    el.className = 'carry warn';
+    el.innerHTML = `Seeds 9–16 don't match Stage ${n}'s final standings.<button class="ghost" id="carry-apply">Use Stage ${n} standings</button>`;
+  }
+  const ids = new Set((carried.seeds || []).map(t => `${t.id}@${t.seed}`));
+  document.querySelectorAll('#seeds .seed-row').forEach(r => {
+    const t = draft.teams.find(x => x.seed === Number(r.dataset.seed));
+    r.classList.toggle('carried', !!t && ids.has(`${t.id}@${t.seed}`));
+  });
+}
+$('#carry').addEventListener('click', e => { if (e.target.closest('#carry-apply')) applyCarry(); });
 
 async function switchTo(m, n) {
   if (isDirty() && !confirm('You have unsaved changes on this stage. Discard them?')) return;
@@ -118,11 +175,11 @@ $('#major-active').addEventListener('change', async e => {
 /* ------------------------------------------------------------------ state helpers */
 const isDirty = () => draft && JSON.stringify(saved) !== JSON.stringify(draft);
 function changed({ seeds = false, matches = true } = {}) {
-  if (seeds) { renderSeeds(); renderLibrary(); }
+  if (seeds) { renderSeeds(); renderLibrary(); renderCarry(); }
   if (matches) renderRounds();
   $('#savebar').hidden = !isDirty();
 }
-function renderStage() { renderSeeds(); renderRounds(); renderHeader(); renderLibrary(); $('#savebar').hidden = !isDirty(); }
+function renderStage() { renderSeeds(); renderRounds(); renderHeader(); renderLibrary(); renderCarry(); $('#savebar').hidden = !isDirty(); }
 
 function assignSeed(seed, teamId) {
   const teams = draft.teams.filter(t => t.seed !== seed);
