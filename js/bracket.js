@@ -203,7 +203,7 @@ function slotFrameHTML(f, data) {
   const adv = f.kind === 'advanced', top0 = adv ? 32 : 85, slots = [];
   for (let i = 0; i < f.slots; i++) slots.push(logoHTML(data.teams[i], 'slot', `top:calc(${top0 + i * 160} * var(--u))`));
   return `${slots.join('')}
-    <div class="ghost vertical-label" style="top:calc(${f.h / 2} * var(--u))">${adv ? 'ADVANCED<br>STAGE 2' : 'ELIMINATED'}</div>
+    <div class="ghost vertical-label" style="top:calc(${f.h / 2} * var(--u))">${adv ? `ADVANCED<br>${stageN >= 3 ? 'PLAYOFFS' : `STAGE ${stageN + 1}`}` : 'ELIMINATED'}</div>
     <div class="ghost count-label" style="top:calc(${adv ? f.h - 38 : 38} * var(--u))">${f.id.replace('-', ':')}</div>`;
 }
 
@@ -764,4 +764,4 @@ if (!params.get('stage')) store.subscribeDoc('majors', idx => {
   const m = idx?.majors?.find(x => x.id === major.id);
   if (m && m.activeStage !== stageN) location.reload();
 });
-document.fonts?.ready.then(() => { updateGhosts(); buildTitle(); requestRender(); });
+document.fonts?.ready.then(() => { updateGhosts(); buildTitle(); buildRoundMask(); requestRender(); });

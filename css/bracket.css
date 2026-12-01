@@ -3,6 +3,10 @@
    page scale (viewport height / 1753) × the frame's own hover scale.
    Frames re-lay out at their real size instead of being bitmap-scaled, so text and logos stay crisp. */
 :root {
+  /* Josefin Sans weights (variable font: any value from 100 to 700) */
+  --w-score-title: 600;     /* "0:0" / "3:0" titles */
+  --w-frame-label: 350;     /* ADVANCED … / ELIMINATED */
+  --w-round-stage: 100;     /* ROUND n and STAGE n */
   --win: #01dff9;
   --lose: #ff7466;
   --glass-tint: rgba(184, 255, 197, 0.05);
@@ -48,7 +52,7 @@ img { -webkit-user-drag: none; user-select: none; }
 .header .l2 { font-size: calc(112 * var(--u)); line-height: 0.7769; }
 .header .stage {
   position: absolute; top: calc(204 * var(--u)); left: 0; margin: 0; white-space: nowrap;
-  font-family: 'Red Hat Display', sans-serif; font-weight: 300;
+  font-family: 'Josefin Sans', sans-serif; font-weight: var(--w-round-stage);
   font-size: calc(75 * var(--u)); line-height: 0.971;
 }
 .header .stage-text { opacity: 0.6; }
@@ -75,7 +79,7 @@ img { -webkit-user-drag: none; user-select: none; }
 /* Round indicator (Figma "Round Indicator") */
 .round-ind {
   position: absolute; z-index: 3; transform: translateX(-50%); white-space: nowrap; cursor: default;
-  font-family: 'Red Hat Display', sans-serif; font-weight: 300; line-height: 1;
+  font-family: 'Josefin Sans', sans-serif; font-weight: var(--w-round-stage); line-height: 1;
   color: #fff; opacity: var(--round-opacity, .67);
 }
 .gl-round .round-ind { color: transparent; opacity: 1; }          /* WebGL draws it with Vivid Light */
@@ -144,7 +148,7 @@ img { -webkit-user-drag: none; user-select: none; }
 .info .bo, .info .date { font-size: calc(14 * var(--u)); color: var(--muted); width: calc(52 * var(--u)); }
 .info .date { text-align: right; }
 /* Ghost labels: colour is computed in JS from the glass behind them (colour-dodge, as in Figma) */
-.ghost { font-family: 'Fredoka', sans-serif; font-weight: 500; color: var(--ghost, rgba(255,255,255,.3)); text-align: center; }
+.ghost { font-family: 'Josefin Sans', sans-serif; font-weight: var(--w-score-title); color: var(--ghost, rgba(255,255,255,.3)); text-align: center; }
 .round-label { font-size: calc(48 * var(--u)); line-height: normal; }
 
 .matchup { display: flex; align-items: center; height: calc(64 * var(--u)); }
@@ -199,7 +203,7 @@ img { -webkit-user-drag: none; user-select: none; }
 .vertical-label {
   position: absolute; left: calc(208.5 * var(--u)); width: calc(192 * var(--u));
   transform: translate(-50%, -50%) rotate(-90deg);
-  font-size: calc(32 * var(--u)); line-height: 0.7838;
+  font-size: calc(32 * var(--u)); line-height: 1.05; font-weight: var(--w-frame-label);
 }
 .count-label { position: absolute; left: 50%; transform: translate(-50%, -50%); white-space: nowrap; font-size: calc(48 * var(--u)); }
 
