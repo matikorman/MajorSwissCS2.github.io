@@ -38,10 +38,10 @@ export const GLOW = {
   shadowFill: 0.4,
   strokeOpacity: 0.5,         // the 1px outline
   strokeBlur: 1,            // dp gaussian blur of the 1px outline (0 = crisp)
-  outerSize: 12,              // dp
-  outerSpreadRest: 0.2,       // spread at resting size (0..1)
-  outerSpreadScaled: 0.2,     // spread when scaled up
-  outerOpacity: 8,
+  outerSize: 16,              // dp
+  outerSpreadRest: 0.0,       // spread at resting size (0..1)
+  outerSpreadScaled: 0.0,     // spread when scaled up
+  outerOpacity: 4,
   shadowSize: 600,            // dp (drop shadow, exponential falloff)
   shadowDecay: 3,            // exponential decay rate: b + (a - b) * exp(-decay * d), d = distance past the spread ÷ (size − spread)
   shadowSpreadRest: 0.3,
