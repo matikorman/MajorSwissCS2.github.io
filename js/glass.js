@@ -78,6 +78,10 @@ vec3 vividLight(vec3 b, vec3 s) {
 }
 // Photoshop fill opacity on Vivid Light pulls the blend colour toward neutral grey
 vec3 vividFill(vec3 b, vec3 c, float fill) { return vividLight(b, mix(vec3(0.5), c, fill)); }
+// Composite one layer. Opacity above 1 overdrives the layer (extrapolates past it), so the
+// result is clamped to 0..1: otherwise an overdriven pixel lands outside the colour range and
+// the next glow on top of it (overlapping frames) dodges or burns it into wrong colours.
+vec3 layer(vec3 b, vec3 v, float a) { return clamp(mix(b, v, a), 0.0, 1.0); }
 
 // One lit frame's neon, composited onto col like a Photoshop layer stack
 vec3 neon(vec3 col, vec2 p, vec4 r, vec4 pr) {
@@ -90,15 +94,15 @@ vec3 neon(vec3 col, vec2 p, vec4 r, vec4 pr) {
   float sSpread = sSize * mix(${f(GLOW.shadowSpreadRest)}, ${f(GLOW.shadowSpreadScaled)}, prog);
   float sx = max(dd - sSpread, 0.0) / max(sSize - sSpread, 1.0);
   float ds = sx >= 1.0 ? 0.0 : exp(-${f(GLOW.shadowDecay)} * sx);
-  col = mix(col, vividFill(col, GLOW_C, ${f(GLOW.shadowFill)}), ds * ${f(GLOW.shadowOpacity)});
+  col = layer(col, vividFill(col, GLOW_C, ${f(GLOW.shadowFill)}), ds * ${f(GLOW.shadowOpacity)});
   // Outer glow: solid for size*spread, then linear to size (a smaller spread at rest keeps it soft)
   float gSize = ${f(GLOW.outerSize)};
   float gSpread = gSize * mix(${f(GLOW.outerSpreadRest)}, ${f(GLOW.outerSpreadScaled)}, prog);
   float og = 1.0 - clamp((dd - gSpread) / (gSize - gSpread), 0.0, 1.0);
-  col = mix(col, vividFill(col, GLOW_C, ${f(GLOW.outerFill)}), og * ${f(GLOW.outerOpacity)});
+  col = layer(col, vividFill(col, GLOW_C, ${f(GLOW.outerFill)}), og * ${f(GLOW.outerOpacity)});
   // 1px stroke, gaussian-blurred by GLOW.strokeBlur dp
   float st = lineCoverage(d, ${f(GLOW.strokeBlur)} * pr.y);
-  col = mix(col, vividFill(col, GLOW_C, ${f(GLOW.strokeFill)}), st * ${f(GLOW.strokeOpacity)});
+  col = layer(col, vividFill(col, GLOW_C, ${f(GLOW.strokeFill)}), st * ${f(GLOW.strokeOpacity)});
   return col;
 }
 
@@ -145,6 +149,8 @@ void main() {
     col = bgAt(p, L0);
   }
 
+  col = clamp(col, 0.0, 1.0);   // the specular edge can push past white
+
   // Neon of resting frames (dimmed with the page)
   for (int i = 0; i < MAX; i++) {
     if (i >= uCount) break;
@@ -166,13 +172,13 @@ void main() {
   if (uTitleRect.z > 0.0) {
     vec2 tuv = (p + uScroll - uTitleRect.xy) / uTitleRect.zw;
     if (tuv.x >= 0.0 && tuv.y >= 0.0 && tuv.x <= 1.0 && tuv.y <= 1.0)
-      col = mix(col, vividFill(col, vec3(1.0), ${f(TITLE.fill)}), texture2D(uTitle, tuv).a);
+      col = layer(col, vividFill(col, vec3(1.0), ${f(TITLE.fill)}), texture2D(uTitle, tuv).a);
   }
 
   if (uText2Rect.z > 0.0) {
     vec2 tuv = (p + uScroll - uText2Rect.xy) / uText2Rect.zw;
     if (tuv.x >= 0.0 && tuv.y >= 0.0 && tuv.x <= 1.0 && tuv.y <= 1.0)
-      col = mix(col, vividFill(col, vec3(1.0), uText2Mix.x), texture2D(uText2, tuv).a * uText2Mix.y);
+      col = layer(col, vividFill(col, vec3(1.0), uText2Mix.x), texture2D(uText2, tuv).a * uText2Mix.y);
   }
 
   // Dim, except exempt rects
@@ -182,7 +188,7 @@ void main() {
     float c = 1.0 - smoothstep(-0.5, 0.5, sdRound(p - uEx[i].xy, uEx[i].zw, uExR[i]));
     fac = max(fac, mix(1.0 - uDim, uExG[i], c));
   }
-  col *= fac;
+  col = clamp(col * fac, 0.0, 1.0);
 
   // Neon of scaled (or returning) frames goes on top of the dim, so it can still reach full white
   for (int i = 0; i < MAX; i++) {
