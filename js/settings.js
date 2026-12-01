@@ -35,7 +35,7 @@ export const GLOW = {
   // Vivid Light strength per effect, as Photoshop layer fill (1 = blow out completely, 0.5 = no effect)
   strokeFill: 0.1,
   outerFill: 0.3,
-  shadowFill: 0.2,
+  shadowFill: 0.3,
   strokeOpacity: 0.5,         // the 1px outline
   strokeBlur: 1,            // dp gaussian blur of the 1px outline (0 = crisp)
   outerSize: 12,              // dp
