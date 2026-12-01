@@ -42,8 +42,8 @@ export const GLOW = {
   outerSpreadRest: 0.2,       // spread at resting size (0..1)
   outerSpreadScaled: 0.2,     // spread when scaled up
   outerOpacity: 8,
-  shadowSize: 500,            // dp (drop shadow, exponential falloff)
-  shadowDecay: 5,            // exponential decay rate: b + (a - b) * exp(-decay * d), d = distance past the spread ÷ (size − spread)
+  shadowSize: 600,            // dp (drop shadow, exponential falloff)
+  shadowDecay: 6,            // exponential decay rate: b + (a - b) * exp(-decay * d), d = distance past the spread ÷ (size − spread)
   shadowSpreadRest: 0.3,
   shadowSpreadScaled: 0.36,
   shadowOpacity: 0.8,
