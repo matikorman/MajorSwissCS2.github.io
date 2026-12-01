@@ -34,7 +34,7 @@ export const GLOW = {
   color: [1.0, 1.0, 1.0],     // light colour (white keeps the background's hue: green / yellow / orange)
   // Vivid Light strength per effect, as Photoshop layer fill (1 = blow out completely, 0.5 = no effect)
   strokeFill: 0.1,
-  outerFill: 0.6,
+  outerFill: 0.5,
   shadowFill: 0.4,
   strokeOpacity: 0.5,         // the 1px outline
   strokeBlur: 1,            // dp gaussian blur of the 1px outline (0 = crisp)
