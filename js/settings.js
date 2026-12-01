@@ -53,7 +53,7 @@ export const GLASS = {
   frost: 8,              // dp blur radius of the frosted glass
   refraction: 26,         // dp edge bending
   bevel: 22,              // dp width of the refracting / specular edge
-  milk: 0.8,             // brightness of the frosted body (1 = none)
+  milk: 0.6,             // brightness of the frosted body (1 = none)
   tint: 0.05,             // Figma fill rgba(184,255,197,0.05)
   liftBlur: 8,            // dp CSS blur a scaled frame applies to the frames it overlaps
 };
@@ -108,6 +108,6 @@ export const TITLE = {
 };
 
 export const LABELS = {
-  dodge: 2.5,             // big "0:0"-style labels: colour-dodge of the glass behind them
-  litBoost: 2,            // extra brightness of that glass inside lit (neon) frames
+  dodge: 4,             // big "0:0"-style labels: colour-dodge of the glass behind them
+  litBoost: 4,            // extra brightness of that glass inside lit (neon) frames
 };
