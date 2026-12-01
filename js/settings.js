@@ -46,7 +46,7 @@ export const GLOW = {
   shadowDecay: 3,            // exponential decay rate: b + (a - b) * exp(-decay * d), d = distance past the spread ÷ (size − spread)
   shadowSpreadRest: 0.3,
   shadowSpreadScaled: 0.36,
-  shadowOpacity: 0.8,
+  shadowOpacity: 0.6,
 };
 
 export const GLASS = {
@@ -56,7 +56,7 @@ export const GLASS = {
   milk: 0.6,             // brightness of the frosted body (1 = none)
   tint: 0.05,             // Figma fill rgba(184,255,197,0.05)
   saturation: 1.6,        // colour of the frosted body (1 = as blurred, 0 = grey, 2 = twice as vivid)
-  liftBlur: 8,            // dp CSS blur a scaled frame applies to the frames it overlaps
+  liftBlur: 2,            // dp CSS blur a scaled frame applies to the frames it overlaps
 };
 
 // Cheaper glass for phones/tablets: no WebGL. Frosted panels use a pre-blurred copy of the background
