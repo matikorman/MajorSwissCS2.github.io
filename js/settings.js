@@ -55,6 +55,7 @@ export const GLASS = {
   bevel: 22,              // dp width of the refracting / specular edge
   milk: 0.6,             // brightness of the frosted body (1 = none)
   tint: 0.05,             // Figma fill rgba(184,255,197,0.05)
+  saturation: 1.6,        // colour of the frosted body (1 = as blurred, 0 = grey, 2 = twice as vivid)
   liftBlur: 8,            // dp CSS blur a scaled frame applies to the frames it overlaps
 };
 

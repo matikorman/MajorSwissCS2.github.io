@@ -140,6 +140,9 @@ void main() {
       acc += vec3(bgAt(sp + off * 1.15, lod).r, bgAt(sp + off, lod).g, bgAt(sp + off * 0.85, lod).b);
     }
     col = acc / 9.0 * ${f(GLASS.milk)} + 0.012;
+    // Saturation of the frosted body: push each channel away from (or toward) the pixel's luminance
+    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = clamp(mix(vec3(luma), col, ${f(GLASS.saturation ?? 1)}), 0.0, 1.0);
     col = mix(col, vec3(0.72, 1.0, 0.77), ${f(GLASS.tint)});
     vec2 Ld = normalize(vec2(-0.6, -0.8));
     col += pow(t, 3.0) * (0.55 * max(dot(n, Ld), 0.0) + 0.25 * max(dot(n, -Ld), 0.0)) * 0.22;
