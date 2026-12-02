@@ -1,7 +1,7 @@
 // Majors → stages. Shared by the public page and the admin portal.
 export const STAGES = [1, 2, 3];
 export const TEAMS_PER_MAJOR = 32;
-export const DEFAULT_MAJOR = { id: 'singapore-2026', name: 'PGL Singapore 2026', teams: [], activeStage: 1 };
+export const DEFAULT_MAJOR = { id: 'singapore-2026', name: 'PGL Singapore 2026', teams: [], activeStage: 2 };
 
 export const stageDocId = (majorId, n) => `${majorId}:stage-${n}`;
 
