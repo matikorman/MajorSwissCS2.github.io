@@ -119,9 +119,9 @@ export const LABELS = {
 // (slow start, fast finish). Higher decay = more pronounced.
 export const STAGE_TRANSITION = {
   // "STAGE N" slides out (right to left for the next stage) and the new one slides in
-  textOut: 200,           // ms, old text leaving: starts slow, ends fast
-  textIn: 200,            // ms, new text arriving: starts fast, slow stop
-  textDecay: 2,
+  textOut: 150,           // ms, old text leaving: starts slow, ends fast
+  textIn: 150,            // ms, new text arriving: starts fast, slow stop
+  textDecay: 5,
   feather: 16,            // dp soft edge on each side of the sliding text's window
   edgeBlur: 8,            // dp blur at the window edge, easing to 0 at `feather` dp inside (WebGL glass only)
   // Frames empty out column by column, left to right, then fill in the same way
@@ -134,7 +134,7 @@ export const STAGE_TRANSITION = {
                           // (it waits longer if the new scores and logos haven't all arrived yet)
   // Scores: "vs" fades into 0:0, which counts up to the result, then the colours fade in
   scoreFade: 50,          // ms
-  scoreCount: 100,        // ms
+  scoreCount: 250,        // ms
   countDecay: 6,          // the count slows heavily before resting on the final score
   scoreColor: 200,        // ms, white → win / lose colour (linear)
   // ROUND indicator slides to its new column as the new stage starts filling in
