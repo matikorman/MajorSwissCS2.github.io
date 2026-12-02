@@ -29,7 +29,7 @@ uniform vec2 uImg;
 uniform sampler2D uBg;
 uniform int uCount;
 uniform vec4 uRect[MAX];    // centre.xy, half-size.xy (viewport CSS px)
-uniform vec4 uProp[MAX];    // radius px, unit (px per dp at this panel's scale), lit 0/1, scale progress 0..1
+uniform vec4 uProp[MAX];    // radius px, unit (px per dp at this panel's scale), light 0..1 (glow size), scale progress 0..1
 uniform int uExCount;
 uniform vec4 uEx[MAXEX];
 uniform float uExR[MAXEX];
@@ -88,21 +88,23 @@ vec3 neon(vec3 col, vec2 p, vec4 r, vec4 pr) {
   float d = sdRound(p - r.xy, r.zw, pr.x);
   float dd = abs(d) / pr.y;                         // dp from the outline, either side
   float prog = pr.w;
+  float light = pr.z;                               // 1 = full neon; shrinks every effect's size to 0 as it goes off
+  float fade = clamp(light * 4.0, 0.0, 1.0);        // the last sliver of size also loses its strength
   // Drop shadow: solid for size*spread, then exponential decay b + (a - b) * exp(-decay * x),
   // a = 1, b = 0, x = distance past the spread as a fraction of the remaining size (0..1)
-  float sSize = ${f(GLOW.shadowSize)};
+  float sSize = max(${f(GLOW.shadowSize)} * light, 1e-3);
   float sSpread = sSize * mix(${f(GLOW.shadowSpreadRest)}, ${f(GLOW.shadowSpreadScaled)}, prog);
-  float sx = max(dd - sSpread, 0.0) / max(sSize - sSpread, 1.0);
+  float sx = max(dd - sSpread, 0.0) / max(sSize - sSpread, 1e-3);
   float ds = sx >= 1.0 ? 0.0 : exp(-${f(GLOW.shadowDecay)} * sx);
-  col = layer(col, vividFill(col, GLOW_C, ${f(GLOW.shadowFill)}), ds * ${f(GLOW.shadowOpacity)});
+  col = layer(col, vividFill(col, GLOW_C, ${f(GLOW.shadowFill)}), ds * ${f(GLOW.shadowOpacity)} * fade);
   // Outer glow: solid for size*spread, then linear to size (a smaller spread at rest keeps it soft)
-  float gSize = ${f(GLOW.outerSize)};
+  float gSize = max(${f(GLOW.outerSize)} * light, 1e-3);
   float gSpread = gSize * mix(${f(GLOW.outerSpreadRest)}, ${f(GLOW.outerSpreadScaled)}, prog);
-  float og = 1.0 - clamp((dd - gSpread) / (gSize - gSpread), 0.0, 1.0);
-  col = layer(col, vividFill(col, GLOW_C, ${f(GLOW.outerFill)}), og * ${f(GLOW.outerOpacity)});
+  float og = 1.0 - clamp((dd - gSpread) / max(gSize - gSpread, 1e-3), 0.0, 1.0);
+  col = layer(col, vividFill(col, GLOW_C, ${f(GLOW.outerFill)}), og * ${f(GLOW.outerOpacity)} * fade);
   // 1px stroke, gaussian-blurred by GLOW.strokeBlur dp
   float st = lineCoverage(d, ${f(GLOW.strokeBlur)} * pr.y);
-  col = layer(col, vividFill(col, GLOW_C, ${f(GLOW.strokeFill)}), st * ${f(GLOW.strokeOpacity)});
+  col = layer(col, vividFill(col, GLOW_C, ${f(GLOW.strokeFill)}), st * ${f(GLOW.strokeOpacity)} * light);
   return col;
 }
 
@@ -157,7 +159,7 @@ void main() {
   // Neon of resting frames (dimmed with the page)
   for (int i = 0; i < MAX; i++) {
     if (i >= uCount) break;
-    if (uProp[i].z > 0.5 && uProp[i].w < 0.001) col = neon(col, p, uRect[i], uProp[i]);
+    if (uProp[i].z > 0.001 && uProp[i].w < 0.001) col = neon(col, p, uRect[i], uProp[i]);
   }
 
   // Arrows: plus-lighter, so they brighten whatever is under them (glow included)
@@ -196,7 +198,7 @@ void main() {
   // Neon of scaled (or returning) frames goes on top of the dim, so it can still reach full white
   for (int i = 0; i < MAX; i++) {
     if (i >= uCount) break;
-    if (uProp[i].z > 0.5 && uProp[i].w >= 0.001) col = neon(col, p, uRect[i], uProp[i]);
+    if (uProp[i].z > 0.001 && uProp[i].w >= 0.001) col = neon(col, p, uRect[i], uProp[i]);
   }
   gl_FragColor = vec4(col, 1.0);
 }
@@ -293,7 +295,7 @@ export function createGlass(canvas, imageUrl) {
       gl.activeTexture(gl.TEXTURE0);
       text2Rect = rect; text2Mix = [fill, opacity];
     },
-    /** panels: [{cx,cy,hw,hh,r,unit,lit,prog}] viewport px, bottom-most first; exempt: [{cx,cy,hw,hh,r}] */
+    /** panels: [{cx,cy,hw,hh,r,unit,lit (0..1),prog}] viewport px, bottom-most first; exempt: [{cx,cy,hw,hh,r}] */
     render({ panels, exempt = [], arrows = [], scrollX, scrollY, pageW, pageH, dim }) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       // Size from the canvas's own box (the layout viewport), not window.innerWidth/innerHeight:

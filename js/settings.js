@@ -112,3 +112,32 @@ export const LABELS = {
   dodge: 4,             // big "0:0"-style labels: colour-dodge of the glass behind them
   litBoost: 4,            // extra brightness of that glass inside lit (neon) frames
 };
+
+// Changing stage (the arrows next to "STAGE N", browser back/forward, or the admin switching the public stage).
+// Easing curves use the exponential decay b + (a − b)·e^(−decay·t), t = 0..1 over the animation, rescaled to land
+// exactly on the end value. "Out" curves play it forwards (fast start, slow stop); "in" curves play it backwards
+// (slow start, fast finish). Higher decay = more pronounced.
+export const STAGE_TRANSITION = {
+  // "STAGE N" slides out (right to left for the next stage) and the new one slides in
+  textOut: 200,           // ms, old text leaving: starts slow, ends fast
+  textIn: 200,            // ms, new text arriving: starts fast, slow stop
+  textDecay: 2,
+  feather: 16,            // dp soft edge on each side of the sliding text's window
+  edgeBlur: 8,            // dp blur at the window edge, easing to 0 at `feather` dp inside (WebGL glass only)
+  // Frames empty out column by column, left to right, then fill in the same way
+  columnDelay: 50,        // ms between one column's animation starting and the next
+  content: 150,           // ms, logos scale/fade to and from the placeholder; scores fade to and from "vs"
+  overshoot: 1.7,         // logo curve overshoot (0 = none, 1.7 ≈ 10% past the end size before settling)
+  lights: 150,            // ms, neon shrinking to nothing / growing back
+  lightsDecay: 5,         // fast start, slow stop
+  startAfter: 250,        // ms after the out animation starts, the earliest the new stage starts filling in
+                          // (it waits longer if the new scores and logos haven't all arrived yet)
+  // Scores: "vs" fades into 0:0, which counts up to the result, then the colours fade in
+  scoreFade: 50,          // ms
+  scoreCount: 100,        // ms
+  countDecay: 6,          // the count slows heavily before resting on the final score
+  scoreColor: 200,        // ms, white → win / lose colour (linear)
+  // ROUND indicator slides to its new column as the new stage starts filling in
+  roundSlide: 400,        // ms
+  roundDecay: 6,          // slow start, fast middle, slow stop
+};

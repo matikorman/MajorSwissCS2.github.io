@@ -1,10 +1,10 @@
 // Public bracket page: renders the Swiss stage, drives hover/tap motion and the glass shader.
 import { FRAMES, FRAME_BY_ID, MATCH_FRAMES, compute, mapSide } from './swiss.js';
 import { createStore, normalizeStage } from './store.js';
-import { loadIndex, stageDocId, headerFor, DEFAULT_MAJOR } from './majors.js';
+import { loadIndex, stageDocId, headerFor, autoHeader, DEFAULT_MAJOR } from './majors.js';
 import { createGlass } from './glass.js';
 
-import { LAYOUT, MOTION, TOOLTIP, GLASS, LABELS, MOBILE, ROUND, STAGE_NAV, ARROWS } from './settings.js';
+import { LAYOUT, MOTION, TOOLTIP, GLASS, LABELS, MOBILE, ROUND, STAGE_NAV, ARROWS, STAGE_TRANSITION as ST } from './settings.js';
 
 /* ---------------------------------------------------------------- constants (all tunables live in settings.js) */
 // Page height in dp: the Figma height, or taller if the round indicator needs ROUND.margin above and below it
@@ -87,14 +87,14 @@ function buildFrost() {
 
 /* ---------------------------------------------------------------- tweens */
 class Tween {
-  constructor(v) { this.from = v; this.to = v; this.t0 = 0; this.delay = 0; this.dur = 0; }
+  constructor(v) { this.from = v; this.to = v; this.t0 = 0; this.delay = 0; this.dur = 0; this.ez = ease; }
   value(now) {
     if (!this.dur) return now >= this.t0 + this.delay ? this.to : this.from;
-    return this.from + (this.to - this.from) * ease((now - this.t0 - this.delay) / this.dur);
+    return this.from + (this.to - this.from) * this.ez((now - this.t0 - this.delay) / this.dur);
   }
-  set(to, now, delay = 0, dur = DURATION) {
+  set(to, now, delay = 0, dur = DURATION, ez = ease) {
     if (to === this.to) return false;          // same target: never restart a running animation
-    this.from = this.value(now); this.to = to; this.t0 = now; this.delay = delay; this.dur = dur;
+    this.from = this.value(now); this.to = to; this.t0 = now; this.delay = delay; this.dur = dur; this.ez = ez;
     return true;
   }
   done(now) { return now >= this.t0 + this.delay + this.dur; }
@@ -108,7 +108,7 @@ for (const f of FRAMES) {
   el.setAttribute('aria-label', f.kind === 'match' ? `${f.id} matches` : `${f.kind} ${f.id}`);
   page.appendChild(el);
   els[f.id] = el;
-  mot[f.id] = { s: new Tween(1), dx: new Tween(0), dy: new Tween(0), css: '' };
+  mot[f.id] = { s: new Tween(1), dx: new Tween(0), dy: new Tween(0), css: '', light: new Tween(0) };
 }
 const dim = new Tween(0);
 for (const f of FRAMES) { f.w = FRAME_W; f.kind ||= 'match'; }
@@ -145,37 +145,53 @@ page.style.setProperty('--nav-drop', STAGE_NAV.labelDrop);
 /* ---------------------------------------------------------------- data → DOM */
 let state = null, teamById = {}, lit = new Set(), bracket = null, major = DEFAULT_MAJOR, stageN = 1;
 
-function render() {
+let roundText = '';
+// New data: bracket, lit frames and round (no DOM changes yet)
+function setData(st) {
+  state = st;
   bracket = compute(state);
   teamById = Object.fromEntries(state.teams.map(t => [t.id, t]));
-  const head = headerFor(state, major, stageN);
-  $('h-l1').textContent = head.line1;
-  $('h-l2').textContent = head.line2;
-  $('h-stage').textContent = head.stage;
-  if (L.pageW) buildTitle();
-  document.title = [head.line1, head.line2].filter(Boolean).join(' ') + (head.stage ? ` — ${head.stage}` : '');
   // "Lit" frames get the neon glow: the round being played now, plus any occupied Advanced/Eliminated frame.
   const current = bracket.rounds.find(r => !r.complete);
   lit = new Set(current ? current.frames : []);
-  for (const f of FRAMES) {
-    els[f.id].innerHTML = f.kind === 'match' ? matchFrameHTML(f, bracket.frames[f.id]) : slotFrameHTML(f, bracket.frames[f.id]);
-    if (f.kind !== 'match' && bracket.frames[f.id].teams.length) lit.add(f.id);
-    els[f.id].classList.toggle('lit', lit.has(f.id));
-  }
+  for (const f of FRAMES) if (f.kind !== 'match' && bracket.frames[f.id].teams.length) lit.add(f.id);
   // Round indicator: the round being played, or FINAL once every match is done
   const roundNo = current ? current.round : bracket.rounds.length ? 5 : 1;
   roundFrames = MATCH_FRAMES.filter(f => f.round === roundNo);
   roundCol = roundFrames[0].col;
-  roundEl.textContent = bracket.complete ? 'FINAL' : `ROUND ${roundNo}`;
-  if (L.pageW) placeRound();
+  roundText = bracket.complete ? 'FINAL' : `ROUND ${roundNo}`;
+}
+function setHeader({ stageText = true } = {}) {
+  const head = headerFor(state, major, stageN);
+  const changed = $('h-l1').textContent !== head.line1 || $('h-l2').textContent !== head.line2;
+  $('h-l1').textContent = head.line1;
+  $('h-l2').textContent = head.line2;
+  if (stageText) $('h-stage').textContent = head.stage;
+  if (L.pageW && changed) buildTitle();
+  document.title = [head.line1, head.line2].filter(Boolean).join(' ') + (head.stage ? ` — ${head.stage}` : '');
+}
+const frameHTML = (f, data) => f.kind === 'match' ? matchFrameHTML(f, data) : slotFrameHTML(f, data);
+
+// Everything at once, no animation (live score updates, the end of a stage change, reduced motion)
+function render() {
+  setData(state);
+  setHeader();
+  const now = performance.now();
+  for (const f of FRAMES) {
+    els[f.id].innerHTML = frameHTML(f, bracket.frames[f.id]);
+    mot[f.id].light.set(lit.has(f.id) ? 1 : 0, now, 0, 0);
+  }
+  roundEl.textContent = roundText;
+  if (L.pageW) { placeRound(); apply(now); }
   if (tipTarget && !document.contains(tipTarget)) hideTip();
   mapsOpen = null;
 }
 
 const logoHTML = (teamId, cls, style = '') => {
   const t = teamId && teamById[teamId];
-  if (!t) return `<div class="${cls} empty" style="${style}"></div>`;
-  return `<div class="${cls}" style="${style}" data-team="${esc(t.id)}"><img src="${esc(t.logo)}" alt="${esc(t.name)}" draggable="false" decoding="async"></div>`;
+  const ph = cls === 'seed' ? '<i class="ph"></i>' : '';   // placeholder shape logos shrink into / grow out of
+  if (!t) return `<div class="${cls} empty" style="${style}">${ph}</div>`;
+  return `<div class="${cls}" style="${style}" data-team="${esc(t.id)}">${ph}<img src="${esc(t.logo)}" alt="${esc(t.name)}" draggable="false" decoding="async"></div>`;
 };
 
 function matchFrameHTML(f, data) {
@@ -235,10 +251,7 @@ function layout() {
     page.style.height = `${L.pageH}px`;
   }
   page.style.setProperty('--dp', L.dp);
-  // Keep room for the previous-stage button (68dp + 6dp) to the left of "STAGE X" on narrow screens
-  const prevShown = !document.getElementById('stage-prev').hidden;
-  header.style.left = `${Math.max(L.margin, prevShown ? 80 : 0) * L.dp}px`;
-  header.style.top = `${45 * L.dp}px`;
+  positionHeader();
   for (const f of FRAMES) f.x = L.margin + f.col * (FRAME_W + L.gap);
   placeArrows();
   for (const it of ITEMS) mot[it.id].css = '';   // force re-apply
@@ -248,6 +261,13 @@ function layout() {
   updateGhosts();
   buildTitle();
   requestRender();
+}
+
+// Keep room for the previous-stage button (68dp + 6dp) to the left of "STAGE X" on narrow screens
+function positionHeader() {
+  const prevShown = !document.getElementById('stage-prev').hidden;
+  header.style.left = `${Math.max(L.margin, prevShown ? 80 : 0) * L.dp}px`;
+  header.style.top = `${45 * L.dp}px`;
 }
 
 // Arrows sit in the gap to the right of their frame: 20dp | 32dp arrow | 25dp at the Figma gap (77dp),
@@ -280,12 +300,19 @@ function placeArrows() {
 
 // Round indicator: centred on the current round's column, ROUND.margin dp above the bottom of the page
 // and at least that far below the lowest match frame in the column.
-function placeRound() {
+function roundSpot(col) {
+  const lowest = Math.max(...FRAMES.filter(f => f.col === col).map(f => f.y + f.h));   // any frame in the column
+  return { cx: L.margin + col * (FRAME_W + L.gap) + FRAME_W / 2, top: Math.max(lowest + ROUND.margin, DESIGN_H - ROUND.margin - ROUND.fontSize) };
+}
+let roundSlide = null;   // { from: col, to: col, t0 } while it slides to a new column
+function placeRound(now = performance.now()) {
   if (!roundFrames.length || !L.pageW) return;
   const fs = ROUND.fontSize;
-  const lowest = Math.max(...FRAMES.filter(f => f.col === roundCol).map(f => f.y + f.h));   // any frame in the column
-  const top = Math.max(lowest + ROUND.margin, DESIGN_H - ROUND.margin - fs);
-  const cx = L.margin + roundCol * (FRAME_W + L.gap) + FRAME_W / 2;
+  let { cx, top } = roundSpot(roundCol);
+  if (roundSlide) {
+    const a = roundSpot(roundSlide.from), p = expInOut((now - roundSlide.t0) / ST.roundSlide, ST.roundDecay);
+    cx = a.cx + (cx - a.cx) * p; top = a.top + (top - a.top) * p;
+  }
   roundEl.style.cssText = `left:${(cx * L.dp).toFixed(2)}px;top:${(top * L.dp).toFixed(2)}px;` +
     `font-size:${(fs * L.dp).toFixed(2)}px;letter-spacing:${ROUND.letterSpacing}em`;
   buildRoundMask();
@@ -361,8 +388,10 @@ function apply(now) {
     const g = geom(f, now), m = mot[f.id];
     const left = g.cx - g.w / 2, top = g.cy - g.h / 2;
     let css = `left:${left.toFixed(2)}px;top:${top.toFixed(2)}px;width:${g.w.toFixed(2)}px;height:${g.h.toFixed(2)}px;--k:${g.k.toFixed(5)}`;
-    if (CSS_GLASS) css += `;--bx:${(-left).toFixed(2)}px;--by:${(-top).toFixed(2)}px${m.glow || ''}`;
+    const light = m.light.value(now);
+    if (CSS_GLASS) css += `;--bx:${(-left).toFixed(2)}px;--by:${(-top).toFixed(2)}px;--light:${light.toFixed(4)}${m.glow || ''}`;
     if (css !== m.css) { els[f.id].style.cssText = css; m.css = css; }
+    els[f.id].classList.toggle('lit', light > 0.001);
     const isActive = activeIds.has(f.id);
     const lifted = isActive || g.s > 1.0005;
     els[f.id].classList.toggle('lifted', lifted && !isActive);
@@ -456,9 +485,11 @@ function edgeShift(lo, hi, min, max) {
 
 function run() { if (!running) { running = true; requestAnimationFrame(tick); } }
 function tick(now) {
+  stepTransition(now);
   apply(now);
   draw(now);
-  const busy = dim.done(now) === false || ITEMS.some(f => { const m = mot[f.id]; return !m.s.done(now) || !m.dx.done(now) || !m.dy.done(now); });
+  const busy = !!trans || dim.done(now) === false || FRAMES.some(f => !mot[f.id].light.done(now)) ||
+    ITEMS.some(f => { const m = mot[f.id]; return !m.s.done(now) || !m.dx.done(now) || !m.dy.done(now); });
   if (busy) requestAnimationFrame(tick);
   else { running = false; updateGhosts(); }
 }
@@ -562,7 +593,7 @@ function draw(now = performance.now()) {
   const z = id => (activeIds.has(id) ? 2 : els[id].classList.contains('lifted') ? 1 : 0);
   const panels = [...FRAMES].sort((a, b) => z(a.id) - z(b.id)).map(f => {
     const g = geom(f, now);
-    return { cx: g.cx - sx, cy: g.cy - sy, hw: g.w / 2, hh: g.h / 2, r: 32 * g.k, unit: g.k, lit: lit.has(f.id) ? 1 : 0, prog: Math.max(0, (g.s - 1) / (SCALE_ACTIVE - 1)) };
+    return { cx: g.cx - sx, cy: g.cy - sy, hw: g.w / 2, hh: g.h / 2, r: 32 * g.k, unit: g.k, lit: mot[f.id].light.value(now), prog: Math.max(0, (g.s - 1) / (SCALE_ACTIVE - 1)) };
   });
   // Areas that stay at full brightness while dimmed: the active frame and highlighted matches
   const exempt = [];
@@ -632,7 +663,7 @@ function updateGlowColors() {
   const a = Math.max(0, Math.min(2, MOBILE.glowStrength));
   for (const f of FRAMES) {
     const m = mot[f.id];
-    if (!MOBILE.glow || !lit.has(f.id)) { if (m.glow) { m.glow = ''; m.css = ''; } continue; }
+    if (!MOBILE.glow) { if (m.glow) { m.glow = ''; m.css = ''; } continue; }   // every frame: lights fade in and out with --light
     const px = (f.x + FRAME_W / 2) * L.dp, py = (f.y + f.h / 2) * L.dp;
     const u = (px - ox) / (S.iw * scale) * S.w, v = (py - oy) / (S.ih * scale) * S.h;
     let R = 0, G = 0, B = 0, n = 0;
@@ -657,10 +688,11 @@ const isHover = e => e.pointerType === 'mouse' && canHover.matches;
    Hovering a Bo3 series score crossfades it into the individual map scores, stacked vertically and
    centred on that matchup row. They fly out from the series score with the same easing/timing as the scaling. */
 let mapsOpen = null;   // { stats, layer, lines }
-const EASE_CSS = (() => {
-  const pts = Array.from({ length: 41 }, (_, i) => ease(i / 40).toFixed(4)).join(', ');
-  return CSS.supports('transition-timing-function', `linear(${pts})`) ? `linear(${pts})` : 'cubic-bezier(0.05, 0.7, 0.1, 1)';
-})();
+const cssCurve = (fn, fallback, n = 40) => {
+  const pts = Array.from({ length: n + 1 }, (_, i) => fn(i / n).toFixed(4)).join(', ');
+  return CSS.supports('transition-timing-function', `linear(${pts})`) ? `linear(${pts})` : fallback;
+};
+const EASE_CSS = cssCurve(ease, 'cubic-bezier(0.05, 0.7, 0.1, 1)');
 const LINE_H = 20;   // dp between stacked map rows (3 maps fit the 64dp matchup)
 
 // Each row: map name (left-aligned) | score (centred); the two columns are centred in the 80×80dp score box.
@@ -702,7 +734,7 @@ function closeMaps() {
 }
 
 page.addEventListener('pointerover', e => {
-  if (!isHover(e)) return;
+  if (!isHover(e) || trans) return;
   if (e.target === roundEl) { closeMaps(); hideTip(); setActive('round'); return; }
   const id = frameOf(e.target);
   if (id) setActive(id);
@@ -713,14 +745,16 @@ page.addEventListener('pointerover', e => {
   else if (!team) hideTip();
 });
 page.addEventListener('pointerout', e => {
-  if (!isHover(e)) return;
+  if (!isHover(e) || trans) return;
   if (e.target.closest('[data-team]') && !e.relatedTarget?.closest?.('[data-team]')) hideTip();
   if (!frameOf(e.relatedTarget) && e.relatedTarget !== roundEl) { closeMaps(); setActive(null); }
 });
 
 // Touch: tap a frame to scale it, tap a logo inside the active frame for its name, tap elsewhere to close.
 page.addEventListener('click', e => {
+  if (e.target.closest('.stage-nav')) return;
   if (canHover.matches && e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+  if (trans) return;
   if (e.target === roundEl) { setActive(active === 'round' ? null : 'round'); return; }
   const id = frameOf(e.target);
   if (!id) { setActive(null); return; }
@@ -738,30 +772,355 @@ addEventListener('resize', layout);
 window.visualViewport?.addEventListener('resize', () => { if (Math.abs(scroller.clientHeight / DESIGN_H - L.dp) > 1e-4) layout(); else requestRender(); });
 portraitPhone.addEventListener?.('change', layout);
 
+
+/* ---------------------------------------------------------------- stage transitions
+   Out: "STAGE N" slides away; column by column (left to right) logos shrink into their placeholders, scores
+   fade to "vs" and the neon shrinks to nothing. Meanwhile the new stage's scores and logos load.
+   In (no sooner than ST.startAfter, and only once everything has arrived): column by column the new logos grow
+   out of the placeholders, "vs" fades to 0:0 and counts up to each score, the lights come back on and the
+   ROUND indicator slides to its new column. */
+function expOut(t, k) { t = Math.min(Math.max(t, 0), 1); return k ? (1 - Math.exp(-k * t)) / (1 - Math.exp(-k)) : t; }
+function expIn(t, k) { return 1 - expOut(1 - t, k); }
+function expInOut(t, k) { t = Math.min(Math.max(t, 0), 1); return t < 0.5 ? expIn(t * 2, k) / 2 : 0.5 + expOut(t * 2 - 1, k) / 2; }
+function backOut(t) { const s = ST.overshoot, u = t - 1; return 1 + (s + 1) * u * u * u + s * u * u; }
+const LOGO_EASE = cssCurve(backOut, 'cubic-bezier(0.34, 1.56, 0.64, 1)', 60);
+const lightEase = t => expOut(t, ST.lightsDecay);
+const sleep = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
+const PH_SCALE = 0.4;   // the placeholder is 40% of the logo box
+
+let trans = null;           // the stage change in progress
+let queuedStage = null;     // a stage asked for after the new one started filling in (runs next)
+let counters = [];          // scores counting up
+let docUnsub = null, followAdmin = true, store = null, index = null;
+
+const logoCache = new Map();
+function preload(url) {
+  if (!url) return Promise.resolve();
+  if (!logoCache.has(url)) logoCache.set(url, new Promise(res => {
+    const img = new Image(); img.decoding = 'async';
+    img.onload = () => (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(res);
+    img.onerror = res;
+    img.src = url;
+  }));
+  return logoCache.get(url);
+}
+async function fetchStage(n) {
+  const docId = stageDocId(major.id, n);
+  let raw = await store.loadDoc(docId);
+  if (!raw && index.legacy?.stage === n) raw = index.legacy.state;   // not yet migrated by the admin
+  const st = normalizeStage(raw);
+  await Promise.all(st.teams.map(t => preload(t.logo)));
+  return { n, docId, state: st };
+}
+function watchDoc(docId) {
+  docUnsub?.();
+  docUnsub = store.subscribeDoc(docId, s => {
+    const st = normalizeStage(s);
+    if (trans) { trans.latest = st; return; }      // applied when the stage change finishes
+    state = st; render(); updateGhosts(); requestRender();
+  });
+}
+const stageHref = n => `?major=${encodeURIComponent(major.id)}&stage=${n}`;
+const navPrev = $('stage-prev'), navNext = $('stage-next');
+function updateNav() {
+  navPrev.hidden = stageN <= 1; navNext.hidden = stageN >= 3;
+  navPrev.href = stageHref(stageN - 1); navNext.href = stageHref(stageN + 1);
+  positionHeader();
+}
+
+// how: 'push' (arrows: new history entry) | 'none' (back/forward, admin switch)
+function requestStage(n, how = 'push') {
+  n = Math.min(3, Math.max(1, n));
+  if (how === 'push') { followAdmin = false; history.pushState(null, '', stageHref(n)); }
+  if (trans) {
+    if (!trans.inStarted) { if (n !== trans.target) { trans.target = n; trans.load = fetchStage(n); } }
+    else queuedStage = n === trans.target ? null : n;
+    return;
+  }
+  if (n === stageN) return;
+  if (REDUCED) {
+    fetchStage(n).then(d => { stageN = d.n; state = d.state; watchDoc(d.docId); updateNav(); render(); layout(); });
+    return;
+  }
+  startTransition(n);
+}
+
+async function startTransition(n, { first = false } = {}) {
+  const tr = trans = { target: n, load: first ? null : fetchStage(n), dir: n >= stageN ? 1 : -1, inStarted: false, first, latest: null };
+  page.classList.add('transitioning');
+  // Tapped-open frames and tooltips close at their normal speed first
+  if (active || tipTarget || mapsOpen) { hideTip(); closeMaps(); setActive(null); await sleep(DURATION); }
+  const t0 = tr.t0 = performance.now();
+  if (!first) outPhase(tr, t0);
+  startStageText(tr, t0);
+  run();
+  // Fill in no sooner than ST.startAfter, and only once the newest target's scores and logos are all in
+  let data;
+  try {
+    if (first) data = await (tr.load = fetchStage(n));
+    else {
+      await sleep(t0 + ST.startAfter - performance.now());
+      do { data = await tr.load; } while (data.n !== tr.target);
+    }
+  } catch (err) { console.warn(err); location.href = stageHref(tr.target); return; }
+  tr.data = data;
+  inPhase(tr, data);
+}
+
+function outPhase(tr, t0) {
+  const now = performance.now();
+  for (const f of FRAMES) {
+    const el = els[f.id], delay = f.col * ST.columnDelay + (t0 - now);
+    const opt = { duration: ST.content, delay, fill: 'forwards' };
+    for (const img of el.querySelectorAll('[data-team] img'))
+      img.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: `scale(${PH_SCALE})`, opacity: 0 }], { ...opt, easing: LOGO_EASE });
+    for (const ph of el.querySelectorAll('[data-team] > .ph')) ph.animate([{ opacity: 0 }, { opacity: 1 }], { ...opt, easing: 'linear' });
+    for (const stats of el.querySelectorAll('.stats')) {
+      const scores = stats.querySelectorAll(':scope > .score');
+      if (!scores.length || !scores[0].textContent.trim()) continue;
+      const vs = Object.assign(document.createElement('span'), { className: 'vs-x', textContent: 'vs' });
+      stats.appendChild(vs);
+      vs.animate([{ opacity: 0 }, { opacity: 1 }], { ...opt, easing: 'linear' });
+      for (const sp of stats.querySelectorAll(':scope > .score, :scope > .sep')) sp.animate([{ opacity: 1 }, { opacity: 0 }], { ...opt, easing: 'linear' });
+    }
+    mot[f.id].light.set(0, t0, f.col * ST.columnDelay, ST.lights, lightEase);
+  }
+}
+
+function inPhase(tr, data) {
+  const now = performance.now();
+  tr.inStarted = true; tr.inAt = now;
+  const fromCol = roundCol, hadRound = !!roundEl.textContent;
+  stageN = data.n;
+  watchDoc(data.docId);
+  setData(data.state);
+  setHeader({ stageText: false });     // "STAGE N" belongs to the slide
+  updateNav();
+  // ROUND indicator: slides from the old column, swapping its text halfway
+  if (hadRound && !tr.first) roundSlide = { from: fromCol, t0: now, swapped: roundEl.textContent === roundText };
+  else { roundEl.textContent = roundText; roundSlide = null; }
+  placeRound(now);
+  for (let col = 0; col < COLS; col++) setTimeout(() => columnIn(tr, col), col * ST.columnDelay);
+  const scoreTime = ST.scoreFade + ST.scoreCount + ST.scoreColor;
+  const end = (COLS - 1) * ST.columnDelay + Math.max(ST.content, ST.lights, scoreTime);
+  tr.endAt = now + Math.max(end, roundSlide ? ST.roundSlide : 0);
+  run();
+}
+
+function columnIn(tr, col) {
+  if (trans !== tr) return;
+  const now = performance.now();
+  const opt = { duration: ST.content, fill: 'backwards' };
+  for (const f of FRAMES) {
+    if (f.col !== col) continue;
+    const el = els[f.id];
+    const before = {};
+    for (const sel of ['.bo', '.date', '.vertical-label']) before[sel] = el.querySelector(sel)?.innerHTML;
+    el.innerHTML = frameHTML(f, bracket.frames[f.id]);
+    for (const img of el.querySelectorAll('[data-team] img'))
+      img.animate([{ transform: `scale(${PH_SCALE})`, opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { ...opt, easing: LOGO_EASE });
+    for (const ph of el.querySelectorAll('[data-team] > .ph')) ph.animate([{ opacity: 1 }, { opacity: 0 }], { ...opt, easing: 'linear' });
+    // Text that differs from the old stage (dates, "Best of", ADVANCED STAGE n) fades out and back in
+    if (!tr.first) for (const [sel, old] of Object.entries(before)) {
+      const n = el.querySelector(sel);
+      if (!n || old === undefined || old === n.innerHTML) continue;
+      const fresh = n.innerHTML;
+      n.innerHTML = old;
+      n.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ST.content / 2, easing: 'linear' }).onfinish = () => {
+        n.innerHTML = fresh;
+        n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ST.content / 2, easing: 'linear' });
+      };
+    }
+    for (const stats of el.querySelectorAll('.stats')) introScore(stats, now);
+    if (lit.has(f.id)) mot[f.id].light.set(1, now, 0, ST.lights, lightEase);
+  }
+  updateGhosts();
+  run();
+}
+
+// "vs" → 0:0 (fade), count up to the score, then fade the colours in. Widths are locked to the final scoreline.
+function introScore(stats, now) {
+  const [a, b] = stats.querySelectorAll(':scope > .score');
+  const sep = stats.querySelector(':scope > .sep');
+  if (!a || !b || !a.textContent.trim()) return;
+  const A = Number(a.textContent), B = Number(b.textContent);
+  if (!Number.isFinite(A) || !Number.isFinite(B)) return;
+  const k = parseFloat(stats.closest('.frame').style.getPropertyValue('--k')) || L.dp;
+  for (const sp of [a, b]) sp.style.minWidth = `calc(${(sp.getBoundingClientRect().width / k).toFixed(3)} * var(--u))`;
+  a.style.textAlign = 'right'; b.style.textAlign = 'left';
+  const cls = [a.className, b.className];
+  a.className = b.className = 'score';
+  a.textContent = b.textContent = '0';
+  const vs = Object.assign(document.createElement('span'), { className: 'vs-x', textContent: 'vs' });
+  stats.appendChild(vs);
+  vs.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ST.scoreFade, easing: 'linear', fill: 'forwards' }).onfinish = () => vs.remove();
+  for (const sp of [a, sep, b]) sp.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ST.scoreFade, easing: 'linear', fill: 'backwards' });
+  counters.push({ a, b, A, B, cls, t0: now + ST.scoreFade, shown: 0 });
+}
+function stepCounters(now) {
+  counters = counters.filter(c => {
+    const p = (now - c.t0) / ST.scoreCount;
+    if (p < 0) return true;
+    const v = Math.round(expOut(p, ST.countDecay) * Math.max(c.A, c.B));
+    if (v !== c.shown) { c.shown = v; c.a.textContent = Math.min(v, c.A); c.b.textContent = Math.min(v, c.B); }
+    if (p < 1) return true;
+    c.a.textContent = c.A; c.b.textContent = c.B;
+    for (const [sp, cl] of [[c.a, c.cls[0]], [c.b, c.cls[1]]]) {
+      if (cl === 'score') continue;
+      sp.style.transition = `color ${ST.scoreColor}ms linear`;
+      sp.className = cl;
+    }
+    return false;
+  });
+}
+
+/* "STAGE N" slides inside a window with feathered (and, with WebGL glass, progressively blurred) edges */
+const stageWin = document.createElement('span');
+stageWin.className = 'stage-window'; stageWin.hidden = true; stageWin.setAttribute('aria-hidden', 'true');
+$('h-stage').after(stageWin);
+const LANES = CSS_GLASS || !ST.edgeBlur ? 1 : 5;
+(function buildLanes() {
+  const F = ST.feather, u = v => `calc(${v} * var(--u))`, ru = v => `calc(100% - ${v} * var(--u))`;
+  stageWin.style.setProperty('--fw', F);
+  const lanes = [];
+  for (let i = 0; i < LANES; i++) {
+    let mask = '';
+    if (LANES > 1) {
+      // Lane i is blurred by edgeBlur·i/(n−1) and owns the band around d = F·(1 − i/(n−1)) dp from each edge
+      const step = F / (LANES - 1), d = F - i * step, blur = ST.edgeBlur * i / (LANES - 1);
+      const stops = i === 0
+        ? [`transparent ${u(d - step)}`, `#000 ${u(d)}`, `#000 ${ru(d)}`, `transparent ${ru(d - step)}`]
+        : i === LANES - 1
+          ? [`#000 0`, `transparent ${u(step)}`, `transparent ${ru(step)}`, `#000 100%`]
+          : [`transparent ${u(d - step)}`, `#000 ${u(d)}`, `transparent ${u(d + step)}`, `transparent ${ru(d + step)}`, `#000 ${ru(d)}`, `transparent ${ru(d - step)}`];
+      mask = `-webkit-mask-image:linear-gradient(to right, ${stops.join(',')});mask-image:linear-gradient(to right, ${stops.join(',')});filter:blur(${u(blur)})`;
+    }
+    lanes.push(`<span class="st-lane" style="${mask}"><span class="st st-old"></span><span class="st st-new"></span></span>`);
+  }
+  stageWin.innerHTML = lanes.join('');
+})();
+const stageText = $('h-stage');
+const measureStage = text => {
+  const m = Object.assign(document.createElement('span'), { textContent: text });
+  m.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap';
+  stageText.parentNode.appendChild(m);
+  const w = m.getBoundingClientRect().width / L.dp;
+  m.remove();
+  return w;
+};
+
+function startStageText(tr, t0) {
+  const old = tr.first ? '' : stageText.textContent;
+  tr.text = { t0, old, oldW: old ? measureStage(old) : 0, fresh: null, newW: 0 };
+  stageWin.querySelectorAll('.st-old').forEach(e => { e.textContent = old; });
+  stageWin.querySelectorAll('.st-new').forEach(e => { e.textContent = ''; });
+  if (tr.first) tr.text.t0 = t0 - ST.textOut;      // first load: the new text only slides in
+  stageText.style.visibility = 'hidden';
+  stageText.style.display = 'inline-block';
+  stageText.style.width = `${tr.text.oldW * L.dp}px`;
+  stageWin.hidden = false;
+}
+function stepStageText(tr, now) {
+  const T = tr.text;
+  if (!T || T.done) return;
+  const F = ST.feather, t = now - T.t0;
+  if (t >= ST.textOut && T.fresh === null) {
+    // Custom stage text from the new stage if it has arrived; otherwise the automatic "STAGE N"
+    const st = tr.data?.n === tr.target ? tr.data.state : null;
+    T.fresh = (st ? headerFor(st, major, tr.target) : autoHeader(major, tr.target)).stage;
+    T.newW = measureStage(T.fresh);
+    stageWin.querySelectorAll('.st-new').forEach(e => { e.textContent = T.fresh; });
+  }
+  const winW = Math.max(T.oldW, T.newW) + 2 * F;
+  stageWin.style.width = `${winW * L.dp}px`;
+  const pOut = expIn(t / ST.textOut, ST.textDecay);
+  const xOld = tr.dir > 0 ? -pOut * (F + T.oldW) : pOut * (winW - F);
+  let xNew = 0, pIn = 0;
+  if (T.fresh !== null) {
+    pIn = expOut((t - ST.textOut) / ST.textIn, ST.textDecay);
+    const x0 = tr.dir > 0 ? winW - F : -(F + T.newW);
+    xNew = x0 * (1 - pIn);
+  }
+  stageWin.querySelectorAll('.st-old').forEach(e => { e.style.transform = `translateX(${(xOld * L.dp).toFixed(2)}px)`; e.style.opacity = t >= ST.textOut ? 0 : 1; });
+  stageWin.querySelectorAll('.st-new').forEach(e => { e.style.transform = `translateX(${(xNew * L.dp).toFixed(2)}px)`; });
+  // The arrows next to the text follow its width
+  stageText.style.width = `${(T.oldW + (T.newW - T.oldW) * pIn) * L.dp}px`;
+  if (t >= ST.textOut + ST.textIn && T.fresh !== null) {
+    T.done = true;
+    stageText.textContent = T.fresh;
+    stageText.style.cssText = '';
+    stageWin.hidden = true;
+  }
+}
+
+function stepTransition(now) {
+  stepCounters(now);
+  const tr = trans;
+  if (roundSlide) {
+    const p = (now - roundSlide.t0) / ST.roundSlide;
+    if (!roundSlide.swapped && p >= 0.5) { roundSlide.swapped = true; roundEl.textContent = roundText; }
+    if (p >= 1) roundSlide = null;
+    placeRound(now);
+  }
+  if (!tr) return;
+  stepStageText(tr, now);
+  if (tr.inStarted && now >= tr.endAt && (!tr.text || tr.text.done) && !counters.length && !roundSlide) finishTransition(tr);
+}
+
+function finishTransition(tr) {
+  trans = null;
+  if (tr.latest) { state = tr.latest; render(); }   // scores saved while it was changing
+  else {
+    // The DOM already holds the new stage; just tidy up after the animations
+    setHeader();
+    roundEl.textContent = roundText;
+    for (const sp of page.querySelectorAll('.stats .score')) sp.style.transition = '';
+    apply(performance.now());
+  }
+  page.classList.remove('transitioning');
+  updateGhosts(); requestRender();
+  if (queuedStage !== null) { const n = queuedStage; queuedStage = null; if (n !== stageN) startTransition(n); }
+}
+
 /* ---------------------------------------------------------------- boot */
 // Which major / stage: ?major= overrides the page's <meta name="major">; ?stage= overrides the major's public stage.
 const params = new URLSearchParams(location.search);
 const majorId = params.get('major') || document.querySelector('meta[name="major"]')?.content || DEFAULT_MAJOR.id;
-const store = await createStore();
-const index = await loadIndex(store);
+store = await createStore();
+index = await loadIndex(store);
 major = index.majors.find(m => m.id === majorId) || { ...DEFAULT_MAJOR, id: majorId };
-stageN = Number(params.get('stage')) || major.activeStage || 1;
-const docId = stageDocId(major.id, stageN);
-let raw = await store.loadDoc(docId);
-if (!raw && index.legacy?.stage === stageN) raw = index.legacy.state;   // not yet migrated by the admin
-state = normalizeStage(raw);
-// Stage navigation next to "STAGE X": previous (no label) and next ("Next Stage"), hidden at the ends
-const stageHref = n => `?major=${encodeURIComponent(major.id)}&stage=${n}`;
-const navPrev = $('stage-prev'), navNext = $('stage-next');
+followAdmin = !params.get('stage');
+const stageFromURL = () => Number(new URLSearchParams(location.search).get('stage')) || major.activeStage || 1;
+stageN = stageFromURL();
 page.style.setProperty('--nav-ease', `${DURATION}ms ${EASE_CSS}`);
-navPrev.hidden = stageN <= 1; navNext.hidden = stageN >= 3;
-navPrev.href = stageHref(stageN - 1); navNext.href = stageHref(stageN + 1);
-render();
-layout();
-store.subscribeDoc(docId, s => { state = normalizeStage(s); render(); updateGhosts(); requestRender(); });
-// If the admin switches which stage this page shows, follow it (unless a stage was asked for in the URL)
-if (!params.get('stage')) store.subscribeDoc('majors', idx => {
+page.style.setProperty('--score-color-ms', `${ST.scoreColor}ms`);
+updateNav();
+for (const [a, d] of [[navPrev, -1], [navNext, 1]]) a.addEventListener('click', e => {
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;   // new tab / window: let the link work
+  e.preventDefault();
+  requestStage((trans ? trans.target : stageN) + d);
+});
+addEventListener('popstate', () => { followAdmin = !new URLSearchParams(location.search).get('stage'); requestStage(stageFromURL(), 'none'); });
+
+if (REDUCED) {
+  const d = await fetchStage(stageN);
+  state = d.state; watchDoc(d.docId);
+  render();
+  layout();
+} else {
+  // Frames start empty (placeholders, lights off); the stage fills in once every logo has loaded
+  setData(normalizeStage(null));
+  setHeader({ stageText: false });
+  for (const f of FRAMES) els[f.id].innerHTML = frameHTML(f, bracket.frames[f.id]);
+  roundEl.textContent = '';
+  layout();
+  startTransition(stageN, { first: true });
+}
+// If the admin switches which stage this page shows, follow it (unless a stage was picked here or in the URL)
+store.subscribeDoc('majors', idx => {
   const m = idx?.majors?.find(x => x.id === major.id);
-  if (m && m.activeStage !== stageN) location.reload();
+  if (!m) return;
+  major = { ...major, ...m };
+  if (followAdmin && m.activeStage !== (trans ? trans.target : stageN)) requestStage(m.activeStage, 'none');
 });
 document.fonts?.ready.then(() => { updateGhosts(); buildTitle(); buildRoundMask(); requestRender(); });
