@@ -198,3 +198,13 @@ dialog ul { color: var(--muted); padding-left: 18px; max-height: 260px; overflow
 .carry.warn { color: var(--text); background: rgba(255,116,102,.12); }
 .carry button { margin-left: auto; }
 .seed-row.carried .num::after { content: '↳'; margin-left: 4px; opacity: .5; }
+
+/* Collapsible Teams card (state remembered in this browser) */
+h2 .collapse { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font: inherit; color: inherit; }
+h2 .collapse:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+h2 .collapse .chev { display: inline-block; width: 1em; text-align: center; font-size: .8em; color: var(--muted); }
+#teams-card.collapsed .chev { transform: rotate(-90deg); }
+#teams-card.collapsed .card-head { margin-bottom: 0; }
+#teams-card.collapsed .card-head .hint, #teams-card.collapsed #teams-body { display: none; }
+/* "Current round" jump: land the round's heading below the sticky top bar */
+.round { scroll-margin-top: 84px; }

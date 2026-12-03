@@ -12,6 +12,7 @@
   <header class="topbar">
     <div class="brand">Bracket admin <span id="mode" class="badge"></span></div>
     <nav>
+      <button id="jump-round" class="ghost" hidden>Current round ↓</button>
       <a id="view-link" href="singapore26.html" target="_blank" rel="noopener">View bracket ↗</a>
       <button id="signout" class="ghost" hidden>Sign out</button>
     </nav>
@@ -42,11 +43,12 @@
       <p class="hint">The page title is made from these tabs (“PGL Singapore 2026” + Stage 2 → PGL MAJOR 2026 / SINGAPORE / STAGE 2). Type in <em>Page text</em> below to override it for a stage.</p>
     </section>
 
-    <section class="card">
+    <section class="card" id="teams-card">
       <div class="card-head">
-        <h2>Teams</h2>
+        <h2><button class="collapse" id="teams-toggle" aria-expanded="true" aria-controls="teams-body"><span class="chev" aria-hidden="true">▾</span>Teams</button></h2>
         <p class="hint">All teams and logos are shared by every major. Tick the 32 taking part in this one. Drop logo files to add teams; the name comes from the file name (<code>Team_Vitality.webp</code> → “Team Vitality”).</p>
       </div>
+      <div id="teams-body">
       <div class="toolbar">
         <input id="team-search" type="search" placeholder="Search teams…" aria-label="Search teams">
         <span class="seg" role="group" aria-label="Show">
@@ -59,6 +61,7 @@
         <span>Drop logos or <u>browse</u></span>
       </label>
       <div id="library" class="library"></div>
+      </div>
     </section>
 
     <!-- Level 2: stages -->

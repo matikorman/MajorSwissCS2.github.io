@@ -359,10 +359,15 @@ function renderRounds() {
     const status = !info ? `<span class="status">Waiting for round ${round - 1}</span>`
       : info.complete ? '<span class="status done">Complete</span>' : '<span class="status">In progress</span>';
     const frames = MATCH_FRAMES.filter(f => f.round === round).map(f => frameCard(f, c.frames[f.id], teamById, !!info));
-    html.push(`<div class="round"><h3>Round ${round} ${status}</h3><div class="frames">${frames.join('')}</div></div>`);
+    html.push(`<div class="round" id="round-${round}"><h3>Round ${round} ${status}</h3><div class="frames">${frames.join('')}</div></div>`);
   }
   if (draft.teams.length < 16) html.unshift(`<p class="pending">Seed all 16 teams to start round 1 (${draft.teams.length}/16 seeded).</p>`);
   $('#rounds').innerHTML = html.join('');
+  // Top-bar jump: the round being played (the last one once the stage is finished)
+  const live = c.rounds.find(r => !r.complete) || c.rounds[c.rounds.length - 1];
+  const jump = $('#jump-round');
+  jump.hidden = !live;
+  if (live) { jump.dataset.round = live.round; jump.textContent = `${live.complete ? 'Final' : 'Current'} round · ${live.round} ↓`; }
   if (focus) document.querySelector(`[data-fid="${CSS.escape(focus)}"]`)?.focus();
 }
 
@@ -558,3 +563,16 @@ function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
 }
+
+/* ------------------------------------------------------------------ collapsible Teams card, jump to round */
+const TEAMS_KEY = 'swiss-admin:teams-collapsed';
+function setTeamsCollapsed(on) {
+  $('#teams-card').classList.toggle('collapsed', on);
+  $('#teams-toggle').setAttribute('aria-expanded', String(!on));
+  try { localStorage.setItem(TEAMS_KEY, on ? '1' : '0'); } catch {}
+}
+try { setTeamsCollapsed(localStorage.getItem(TEAMS_KEY) === '1'); } catch {}
+$('#teams-toggle').addEventListener('click', () => setTeamsCollapsed(!$('#teams-card').classList.contains('collapsed')));
+$('#jump-round').addEventListener('click', e => {
+  document.getElementById(`round-${e.currentTarget.dataset.round}`)?.scrollIntoView({ behavior: 'instant', block: 'start' });
+});
