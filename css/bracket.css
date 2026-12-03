@@ -176,7 +176,7 @@ img { -webkit-user-drag: none; user-select: none; }
 .seed img { position: relative; }
 .stats {
   width: calc(64 * var(--u)); padding: 0 calc(8 * var(--u)); display: flex; justify-content: center; align-items: center;
-  font-size: calc(14 * var(--u)); white-space: nowrap; color: rgba(255,255,255,.6);
+  font-size: calc(16 * var(--u)); white-space: nowrap; color: rgba(255,255,255,.6);
 }
 .stats { position: relative; }
 .stats .vs-x { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
